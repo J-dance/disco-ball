@@ -20,5 +20,5 @@ export function isLowPowerDevice(): boolean {
  * see on a reflective, constantly moving surface.
  */
 export function getDprRange(lowPower: boolean): [number, number] {
-  return lowPower ? [1, 1.5] : [1, 2];
+  return lowPower ? [1, 1.2] : [1, 1.5];
 }

@@ -1,14 +1,15 @@
 "use client";
 
 import { Environment } from "@react-three/drei";
-import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import { CanvasTexture, Vector2, type Mesh } from "three";
+import { DiscoWallGlow } from "@/components/canvas/DiscoWallGlow";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { DISCO_BALL_PRESETS, DISCO_BALL_ROTATION_SPEED } from "@/lib/discoBall";
 
-const BALL_RADIUS = 1.5;
+const BALL_RADIUS = 0.8;
 const STRING_LENGTH = 2.2;
 
 /** Horizontal tile bands from pole to pole. */
@@ -136,9 +137,11 @@ interface DiscoBallProps {
   roughness: number;
   maxTilt: number;
   rotationSpeed: number;
+  /** Shared with DiscoWallGlow so the wall's reflected pattern never drifts out of sync with the ball. */
+  rotationRef: MutableRefObject<number>;
 }
 
-function DiscoBall({ animate, roughness, maxTilt, rotationSpeed }: DiscoBallProps) {
+function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, rotationRef }: DiscoBallProps) {
   const groupRef = useRef<any>(null);
   const facetMaps = useMemo(() => createFacetMaps(maxTilt), [maxTilt]);
 
@@ -154,11 +157,12 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed }: DiscoBallProp
 
   useFrame((_, delta) => {
     if (!groupRef.current) return;
-    if (animate) groupRef.current.rotation.y += delta * rotationSpeed;
+    if (animate) rotationRef.current += delta * rotationSpeed;
+    groupRef.current.rotation.y = rotationRef.current;
   });
 
   return (
-    <group ref={groupRef} position={[0, -0.3, 0]}>
+    <group ref={groupRef} position={[0, 0, 0]}>
       <mesh>
         <sphereGeometry args={[BALL_RADIUS, 96, 96]} />
         <meshStandardMaterial
@@ -173,6 +177,126 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed }: DiscoBallProp
       </mesh>
     </group>
   );
+}
+
+const cameraStateRef = { pitch: 0, yaw: Math.PI, radius: 6, panX: 0, panY: 0 };
+
+function PanController() {
+  const { camera, gl } = useThree();
+  const dragRef = useRef({ isDragging: false, startX: 0, startY: 0 });
+
+  useEffect(() => {
+    const handleMouseDown = (e: MouseEvent) => {
+      if (!e.shiftKey) return;
+      dragRef.current = { isDragging: true, startX: e.clientX, startY: e.clientY };
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!dragRef.current.isDragging) return;
+      const deltaX = e.clientX - dragRef.current.startX;
+      const deltaY = e.clientY - dragRef.current.startY;
+      cameraStateRef.panX += deltaX * 0.01;
+      cameraStateRef.panY -= deltaY * 0.01;
+    };
+
+    const handleMouseUp = () => {
+      dragRef.current.isDragging = false;
+    };
+
+    gl.domElement.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+
+    return () => {
+      gl.domElement.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [gl]);
+
+  useFrame(() => {
+    const { pitch, yaw, radius, panX, panY } = cameraStateRef;
+    const basePosX = radius * Math.sin(yaw) * Math.cos(pitch);
+    const basePosY = radius * Math.sin(pitch);
+    const basePosZ = radius * Math.cos(yaw) * Math.cos(pitch);
+
+    camera.position.x = basePosX + panX;
+    camera.position.y = basePosY + panY;
+    camera.position.z = basePosZ;
+    camera.lookAt(panX, panY, 0);
+  });
+
+  return null;
+}
+
+function RotationController() {
+  const { camera, gl } = useThree();
+  const dragRef = useRef({ isDragging: false, startX: 0, startY: 0 });
+
+  useEffect(() => {
+    const handleMouseDown = (e: MouseEvent) => {
+      dragRef.current = { isDragging: true, startX: e.clientX, startY: e.clientY };
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!dragRef.current.isDragging) return;
+      const deltaX = e.clientX - dragRef.current.startX;
+      const deltaY = e.clientY - dragRef.current.startY;
+      cameraStateRef.yaw += deltaX * 0.005;
+      cameraStateRef.pitch += deltaY * 0.005;
+      cameraStateRef.pitch = Math.max(-Math.PI / 2.5, Math.min(Math.PI / 2.5, cameraStateRef.pitch));
+    };
+
+    const handleMouseUp = () => {
+      dragRef.current.isDragging = false;
+    };
+
+    gl.domElement.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mouseup", handleMouseUp);
+
+    return () => {
+      gl.domElement.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [gl]);
+
+  useFrame(() => {
+    const { pitch, yaw, radius } = cameraStateRef;
+    camera.position.x = radius * Math.sin(yaw) * Math.cos(pitch);
+    camera.position.y = 0.4 + radius * Math.sin(pitch);
+    camera.position.z = radius * Math.cos(yaw) * Math.cos(pitch);
+    camera.lookAt(0, -0.3, 0);
+  });
+
+  return null;
+}
+
+function ZoomController() {
+  const { camera, gl } = useThree();
+  const zoomRef = useRef(0);
+
+  useEffect(() => {
+    const handleWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        zoomRef.current += e.deltaY * 0.01;
+      }
+    };
+
+    gl.domElement.addEventListener("wheel", handleWheel, { passive: false });
+    return () => gl.domElement.removeEventListener("wheel", handleWheel);
+  }, [gl]);
+
+  useFrame(() => {
+    if (Math.abs(zoomRef.current) > 0.01) {
+      cameraStateRef.radius = Math.max(1, cameraStateRef.radius - zoomRef.current);
+      zoomRef.current *= 0.9;
+    }
+  });
+
+  return null;
 }
 
 function HangingString() {
@@ -203,10 +327,12 @@ export function DiscoBallScene({
   hdriPath = DEFAULT_PRESET.hdriPath,
 }: DiscoBallSceneProps) {
   const reducedMotion = useReducedMotion();
+  const rotationRef = useRef(0);
 
   return (
-    <div className="h-full w-full">
+    <div className="h-full w-full" style={{ display: 'contents' }}>
       <SceneCanvas
+        style={{ width: '100vw', height: '100vh', display: 'block' }}
         camera={{ position: [0, 0.4, 6], fov: 42 }}
         frameloop={reducedMotion ? "demand" : "always"}
         fallback={null}
@@ -214,17 +340,21 @@ export function DiscoBallScene({
         {/* The ball is fully metallic, so it shows almost no diffuse shading —
             nearly everything visible is a reflection. These lights exist to be
             reflected as glints; the HDRI supplies the broader colour wash. */}
+        <PanController />
+        <RotationController />
+        <ZoomController />
         <ambientLight intensity={0.3} />
         <directionalLight position={[3, 4, 4]} intensity={1.4} />
         <pointLight position={[-3.5, 1.5, 2.5]} intensity={2.4} color="#bcd4ff" />
         <pointLight position={[3, -1, 3]} intensity={2.1} color="#ffe8c2" />
-        <pointLight position={[0, 2.5, -2]} intensity={1.5} color="#ffffff" />
+        <DiscoWallGlow rotationRef={rotationRef} animate={!reducedMotion} />
         <HangingString />
         <DiscoBall
           animate={!reducedMotion}
           roughness={roughness}
           maxTilt={maxTilt}
           rotationSpeed={rotationSpeed}
+          rotationRef={rotationRef}
         />
         {/* No `background` prop: the HDRI lights the ball but stays invisible,
             keeping the page's flat dark backdrop. */}
