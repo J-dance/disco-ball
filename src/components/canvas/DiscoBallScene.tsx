@@ -5,7 +5,6 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import { CanvasTexture, Vector2, type Mesh } from "three";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
-import { useDragRotate } from "@/hooks/useDragRotate";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { DISCO_BALL_PRESETS, DISCO_BALL_ROTATION_SPEED } from "@/lib/discoBall";
 
@@ -140,7 +139,7 @@ interface DiscoBallProps {
 }
 
 function DiscoBall({ animate, roughness, maxTilt, rotationSpeed }: DiscoBallProps) {
-  const { groupRef, isDragging, dragHandlers } = useDragRotate({ maxTilt: 1 });
+  const groupRef = useRef<any>(null);
   const facetMaps = useMemo(() => createFacetMaps(maxTilt), [maxTilt]);
 
   // Canvas textures hold GPU memory that garbage collection won't reclaim,
@@ -154,13 +153,12 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed }: DiscoBallProp
   }, [facetMaps]);
 
   useFrame((_, delta) => {
-    if (!groupRef.current || isDragging.current) return;
-    // Scaling by frame delta keeps the spin rate constant across refresh rates.
+    if (!groupRef.current) return;
     if (animate) groupRef.current.rotation.y += delta * rotationSpeed;
   });
 
   return (
-    <group ref={groupRef} position={[0, -0.3, 0]} {...dragHandlers}>
+    <group ref={groupRef} position={[0, -0.3, 0]}>
       <mesh>
         <sphereGeometry args={[BALL_RADIUS, 96, 96]} />
         <meshStandardMaterial
@@ -185,8 +183,8 @@ function HangingString() {
 
   return (
     <mesh ref={mesh} position={[0, topY, 0]}>
-      <cylinderGeometry args={[0.008, 0.008, STRING_LENGTH, 8]} />
-      <meshStandardMaterial color="#9a9a9f" roughness={0.6} metalness={0} />
+      <cylinderGeometry args={[0.008, 0.008, STRING_LENGTH, 32]} />
+      <meshStandardMaterial color="#c0c0c0" roughness={0.3} metalness={0.8} />
     </mesh>
   );
 }
@@ -207,7 +205,7 @@ export function DiscoBallScene({
   const reducedMotion = useReducedMotion();
 
   return (
-    <div className="h-full w-full cursor-grab active:cursor-grabbing">
+    <div className="h-full w-full">
       <SceneCanvas
         camera={{ position: [0, 0.4, 6], fov: 42 }}
         frameloop={reducedMotion ? "demand" : "always"}
