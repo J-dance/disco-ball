@@ -265,9 +265,9 @@ function RotationController() {
   useFrame(() => {
     const { pitch, yaw, radius } = cameraStateRef;
     camera.position.x = radius * Math.sin(yaw) * Math.cos(pitch);
-    camera.position.y = 0.4 + radius * Math.sin(pitch);
+    camera.position.y = radius * Math.sin(pitch);
     camera.position.z = radius * Math.cos(yaw) * Math.cos(pitch);
-    camera.lookAt(0, -0.3, 0);
+    camera.lookAt(0, 0, 0);
   });
 
   return null;
@@ -333,7 +333,7 @@ export function DiscoBallScene({
     <div className="h-full w-full" style={{ display: 'contents' }}>
       <SceneCanvas
         style={{ width: '100vw', height: '100vh', display: 'block' }}
-        camera={{ position: [0, 0.4, 6], fov: 42 }}
+        camera={{ position: [0, 0, 6], fov: 42 }}
         frameloop={reducedMotion ? "demand" : "always"}
         fallback={null}
       >
