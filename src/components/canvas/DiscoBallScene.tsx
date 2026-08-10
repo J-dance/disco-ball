@@ -1,13 +1,14 @@
 "use client";
 
 import { Environment } from "@react-three/drei";
-import { useFrame, useThree } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { CanvasTexture, Vector2, type Mesh, Texture } from "three";
 import { DiscoWallGlow } from "@/components/canvas/DiscoWallGlow";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { usePerformanceMonitor } from "@/hooks/usePerformanceMonitor";
+import { useSceneOrbitDrag } from "@/hooks/useSceneOrbitDrag";
 import { DISCO_BALL_PRESETS, DISCO_BALL_ROTATION_SPEED } from "@/lib/discoBall";
 
 const BALL_RADIUS = 0.8;
@@ -180,18 +181,10 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, rotationRef }: 
   );
 }
 
-const cameraStateRef = { pitch: 0, yaw: Math.PI, radius: 6 };
-
 function CameraPositioner() {
-  const { camera } = useThree();
-
-  useFrame(() => {
-    const { pitch, yaw, radius } = cameraStateRef;
-    camera.position.x = radius * Math.sin(yaw) * Math.cos(pitch);
-    camera.position.y = radius * Math.sin(pitch);
-    camera.position.z = radius * Math.cos(yaw) * Math.cos(pitch);
-    camera.lookAt(0, 0, 0);
-  });
+  // Drag anywhere on the canvas to orbit the camera around the ball, clamped
+  // to ±10° and springing back to rest on release — see useSceneOrbitDrag.
+  useSceneOrbitDrag();
 
   return null;
 }
