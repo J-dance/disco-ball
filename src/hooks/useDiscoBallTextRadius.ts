@@ -10,8 +10,8 @@ import { MOBILE_BREAKPOINT_PX } from "@/lib/breakpoints";
 // width grows on a tall mobile viewport and shrinks on a wide desktop one.
 // That's a discrete jump tied to aspect ratio, not a smooth function of
 // width alone, so it's expressed as two tuned ratios rather than one formula.
-const MOBILE_RADIUS_RATIO = 0.42;
-const DESKTOP_RADIUS_RATIO = 0.2;
+const MOBILE_RADIUS_RATIO = 0.35;
+const DESKTOP_RADIUS_RATIO = 0.13;
 
 /**
  * Tracks a container's width and returns a text-arc radius scaled to keep

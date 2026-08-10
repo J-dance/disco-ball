@@ -17,7 +17,7 @@ export function DiscoBallControls({ selectedId, onSelect }: DiscoBallControlsPro
   if (process.env.NODE_ENV !== "development") return null;
 
   return (
-    <div className="absolute bottom-2 right-2 z-10 space-y-2 rounded-lg border border-white/10 bg-background/90 p-3 backdrop-blur">
+    <div className="absolute bottom-2 right-2 z-10 space-y-2 rounded-lg border border-foreground/10 bg-background/90 p-3 backdrop-blur">
       <p className="font-mono text-[10px] uppercase tracking-wide text-muted">Disco ball (dev)</p>
       <div className="flex gap-2">
         {DISCO_BALL_PRESETS.map((preset) => (
@@ -28,7 +28,7 @@ export function DiscoBallControls({ selectedId, onSelect }: DiscoBallControlsPro
             className={`rounded border px-2 py-1 font-mono text-xs ${
               preset.id === selectedId
                 ? "border-accent text-accent"
-                : "border-white/15 text-foreground/70 hover:border-white/30"
+                : "border-foreground/15 text-foreground/70 hover:border-foreground/30"
             }`}
           >
             {preset.label}

@@ -412,7 +412,7 @@ export function DiscoBallScene({
       {/* Quick toggle button for testing */}
       <button
         onClick={() => setIsOn(!isOn)}
-        className="fixed top-4 right-4 z-50 px-4 py-2 bg-white text-black rounded-lg shadow-lg font-medium hover:bg-gray-200 transition-colors"
+        className="fixed top-4 right-4 z-50 rounded-lg border border-foreground/15 bg-surface/90 px-4 py-2 font-medium text-foreground shadow-lg backdrop-blur transition-colors hover:border-neon-yellow/50 hover:text-neon-yellow"
       >
         {isOn ? '🔆 ON' : '🌙 OFF'}
       </button>
