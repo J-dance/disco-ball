@@ -264,10 +264,19 @@ function updateLayerCenters(
     // Visual effect: circles seem to "breathe" or drift naturally in 3D space
     const timeDevY = Math.cos(uTime * 0.6 + i * 0.7) * 0.012 * motionVariation[i];
 
-    // Brightness twinkle: pulsing opacity to create twinkling effect
-    // sin(uTime * 1.2 + i * 0.3) creates brightness oscillation unique to each circle
-    // Adjust 0.3 multiplier to increase/decrease twinkle intensity (0.2–0.5 range recommended)
-    twinklePulse[i] = 0.4 * Math.sin(uTime * 1.6 + i * 0.3);
+    // Brightness twinkle: sharp flash with long quiet periods
+    // Period controls the time between flashes (higher = longer between flashes)
+    // flashWidth controls how fast the flash happens (0.05 = very sharp, 0.2 = slower)
+    const period = 2.5; // seconds between flashes
+    const flashWidth = 0.08; // fraction of period (0-1) that the flash occupies
+    const phase = (uTime / period + i * 0.1) % 1.0; // unique phase per circle
+    if (phase < flashWidth) {
+      // Only brighten during the flash window using a sharp sine pulse
+      twinklePulse[i] = 0.18 * Math.sin((phase / flashWidth) * Math.PI);
+    } else {
+      // Stay dim between flashes
+      twinklePulse[i] = -0.08;
+    }
 
     // Final position: scroll + bobbing
     // The scroll anchors each circle's motion to the ball rotation (parallax effect)
