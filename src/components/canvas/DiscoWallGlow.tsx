@@ -111,7 +111,7 @@ interface GlowLayerConfig {
  * Creates a sense of layered depth — these sparkles appear behind the foreground glow.
  */
 const LAYER1: GlowLayerConfig = {
-  circleCount: 140,
+  circleCount: 98,
   speedMultiplier: 0.4, // Slower scroll = feels more distant
   baseRadius: 0.006,
   sizeVariationRange: [0.8, 1.0], // Smaller overall, dim range
@@ -130,7 +130,7 @@ const LAYER1: GlowLayerConfig = {
  * The combination of LAYER1 + LAYER2 with different speeds creates parallax depth cues.
  */
 const LAYER2: GlowLayerConfig = {
-  circleCount: 100, // Fewer circles but brighter = more impactful
+  circleCount: 70, // Fewer circles but brighter = more impactful
   speedMultiplier: 0.5, // Faster scroll than LAYER1 = parallax illusion
   baseRadius: 0.008, // Same base as LAYER1, but size/opacity variation makes it appear closer
   sizeVariationRange: [0.9, 1.1], // Slightly larger range, less constrained
