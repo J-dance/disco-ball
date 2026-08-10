@@ -68,8 +68,8 @@ export function usePerformanceMonitor() {
           drawCalls: gl.info.render.calls,
           textureCount: gl.info.memory.textures,
           geometryCount: gl.info.memory.geometries,
-          heapSizeMB: performance.memory
-            ? parseFloat((performance.memory.usedJSHeapSize / 1048576).toFixed(2))
+          heapSizeMB: (performance as any).memory
+            ? parseFloat(((performance as any).memory.usedJSHeapSize / 1048576).toFixed(2))
             : 0,
           timestamp: Date.now(),
         };
