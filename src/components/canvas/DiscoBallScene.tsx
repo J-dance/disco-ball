@@ -3,7 +3,7 @@
 import { Environment } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import { CanvasTexture, Vector2, type Mesh } from "three";
+import { CanvasTexture, Vector2, type Mesh, Texture } from "three";
 import { DiscoWallGlow } from "@/components/canvas/DiscoWallGlow";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
@@ -201,17 +201,76 @@ function PerformanceMonitor() {
   return null;
 }
 
+function createTwistedNormalMap(): Texture | null {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 512;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.fillStyle = "#8080ff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const turns = 6;
+  const lineWidth = 6;
+  ctx.strokeStyle = "#9090ff";
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = "round";
+
+  for (let turn = 0; turn < turns; turn++) {
+    ctx.beginPath();
+    for (let y = 0; y < canvas.height; y++) {
+      const spiral = Math.sin((y / canvas.height) * Math.PI * 2 + (turn / turns) * Math.PI * 2);
+      const x = canvas.width / 2 + spiral * 35;
+      if (y === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  return new CanvasTexture(canvas);
+}
+
 function HangingString() {
-  const mesh = useRef<Mesh>(null);
+  const groupRef = useRef<any>(null);
+  const normalMap = useMemo(() => createTwistedNormalMap(), []);
+
+  useEffect(() => {
+    return () => {
+      normalMap?.dispose();
+    };
+  }, [normalMap]);
+
   // Sit the cylinder's midpoint half its length above the ball's crown so its
   // bottom end meets the surface. The -0.3 mirrors the ball's Y offset.
   const topY = BALL_RADIUS - 0.3 + STRING_LENGTH / 2;
 
   return (
-    <mesh ref={mesh} position={[0, topY, 0]}>
-      <cylinderGeometry args={[0.008, 0.008, STRING_LENGTH, 32]} />
-      <meshStandardMaterial color="#c0c0c0" roughness={0.3} metalness={0.8} />
-    </mesh>
+    <group ref={groupRef} position={[0, topY, 0]}>
+      {/* Thin nylon wire - glossy and reflective */}
+      <mesh>
+        <cylinderGeometry args={[0.0025, 0.0025, STRING_LENGTH, 16]} />
+        <meshStandardMaterial
+          color="#f5f5f5"
+          roughness={0.1}
+          metalness={0.9}
+          envMapIntensity={2.5}
+          emissive="#e8e8e8"
+          emissiveIntensity={0.3}
+        />
+      </mesh>
+
+      {/* Metal ferrule connection point at top where string meets ball */}
+      <mesh position={[0, STRING_LENGTH / 2 + 0.015, 0]}>
+        <cylinderGeometry args={[0.015, 0.014, 0.03, 24]} />
+        <meshStandardMaterial
+          color="#d4af37"
+          roughness={0.15}
+          metalness={0.95}
+          envMapIntensity={1.8}
+        />
+      </mesh>
+    </group>
   );
 }
 
