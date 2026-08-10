@@ -7,6 +7,7 @@ import { CanvasTexture, Vector2, type Mesh } from "three";
 import { DiscoWallGlow } from "@/components/canvas/DiscoWallGlow";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
+import { usePerformanceMonitor } from "@/hooks/usePerformanceMonitor";
 import { DISCO_BALL_PRESETS, DISCO_BALL_ROTATION_SPEED } from "@/lib/discoBall";
 
 const BALL_RADIUS = 0.8;
@@ -195,6 +196,11 @@ function CameraPositioner() {
   return null;
 }
 
+function PerformanceMonitor() {
+  usePerformanceMonitor();
+  return null;
+}
+
 function HangingString() {
   const mesh = useRef<Mesh>(null);
   // Sit the cylinder's midpoint half its length above the ball's crown so its
@@ -242,6 +248,7 @@ export function DiscoBallScene({
         {/* The ball is fully metallic, so it shows almost no diffuse shading —
             nearly everything visible is a reflection. These lights exist to be
             reflected as glints; the HDRI supplies the broader colour wash. */}
+        <PerformanceMonitor />
         <CameraPositioner />
         <ambientLight intensity={0.3} />
         <directionalLight position={[3, 4, 4]} intensity={1.0} />
