@@ -1,9 +1,9 @@
 "use client";
 
-import { Environment } from "@react-three/drei";
+import { Environment, useEnvironment } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import { CanvasTexture, Vector2, type Mesh, Texture } from "three";
+import { CanvasTexture, Color, Vector2, type Mesh, Texture } from "three";
 import { DiscoWallGlow } from "@/components/canvas/DiscoWallGlow";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
@@ -139,12 +139,15 @@ interface DiscoBallProps {
   roughness: number;
   maxTilt: number;
   rotationSpeed: number;
+  isOn: boolean;
   /** Shared with DiscoWallGlow so the wall's reflected pattern never drifts out of sync with the ball. */
   rotationRef: MutableRefObject<number>;
 }
 
-function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, rotationRef }: DiscoBallProps) {
+function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, rotationRef }: DiscoBallProps) {
   const groupRef = useRef<any>(null);
+  const materialRef = useRef<any>(null);
+  const currentSpeedRef = useRef(0);
   const facetMaps = useMemo(() => createFacetMaps(maxTilt), [maxTilt]);
 
   // Canvas textures hold GPU memory that garbage collection won't reclaim,
@@ -158,9 +161,19 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, rotationRef }: 
   }, [facetMaps]);
 
   useFrame((_, delta) => {
-    if (!groupRef.current) return;
-    if (animate) rotationRef.current += delta * rotationSpeed;
+    if (!groupRef.current || !materialRef.current) return;
+
+    // Ease the spin rate toward its target instead of snapping, so the ball
+    // winds up to speed and spins down rather than starting/stopping instantly.
+    const targetSpeed = animate ? rotationSpeed : 0;
+    currentSpeedRef.current += (targetSpeed - currentSpeedRef.current) * 0.03;
+    rotationRef.current += delta * currentSpeedRef.current;
     groupRef.current.rotation.y = rotationRef.current;
+
+    // Reduce shine when OFF by lowering envMapIntensity
+    const targetIntensity = isOn ? 2.8 : 0.3;
+    const current = materialRef.current.envMapIntensity;
+    materialRef.current.envMapIntensity += (targetIntensity - current) * 0.1;
   });
 
   return (
@@ -168,6 +181,8 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, rotationRef }: 
       <mesh>
         <sphereGeometry args={[BALL_RADIUS, 96, 96]} />
         <meshStandardMaterial
+          ref={materialRef}
+          color={0xffffff}
           map={facetMaps.map}
           metalness={1}
           roughness={roughness}
@@ -224,8 +239,14 @@ function createTwistedNormalMap(): Texture | null {
   return new CanvasTexture(canvas);
 }
 
-function HangingString() {
+interface HangingStringProps {
+  isOn: boolean;
+}
+
+function HangingString({ isOn }: HangingStringProps) {
   const groupRef = useRef<any>(null);
+  const wireRef = useRef<any>(null);
+  const ferruleRef = useRef<any>(null);
   const normalMap = useMemo(() => createTwistedNormalMap(), []);
 
   useEffect(() => {
@@ -233,6 +254,19 @@ function HangingString() {
       normalMap?.dispose();
     };
   }, [normalMap]);
+
+  useFrame(() => {
+    if (!wireRef.current || !ferruleRef.current) return;
+
+    // Darken wire when OFF
+    const targetWireColor = isOn ? new Color(0xf5f5f5) : new Color(0x2a2a2a);
+    const targetFerruleColor = isOn ? new Color(0xd4af37) : new Color(0x4a4a3a);
+    const targetEmissive = isOn ? 0.3 : 0.05;
+
+    wireRef.current.color.lerp(targetWireColor, 0.1);
+    wireRef.current.emissiveIntensity += (targetEmissive - wireRef.current.emissiveIntensity) * 0.1;
+    ferruleRef.current.color.lerp(targetFerruleColor, 0.1);
+  });
 
   // Sit the cylinder's midpoint half its length above the ball's crown so its
   // bottom end meets the surface. The -0.3 mirrors the ball's Y offset.
@@ -244,6 +278,7 @@ function HangingString() {
       <mesh>
         <cylinderGeometry args={[0.0025, 0.0025, STRING_LENGTH, 16]} />
         <meshStandardMaterial
+          ref={wireRef}
           color="#f5f5f5"
           roughness={0.1}
           metalness={0.9}
@@ -257,6 +292,7 @@ function HangingString() {
       <mesh position={[0, STRING_LENGTH / 2 + 0.015, 0]}>
         <cylinderGeometry args={[0.015, 0.014, 0.03, 24]} />
         <meshStandardMaterial
+          ref={ferruleRef}
           color="#d4af37"
           roughness={0.15}
           metalness={0.95}
@@ -274,6 +310,40 @@ interface DiscoBallSceneProps {
   hdriPath?: string;
 }
 
+interface LightsProps {
+  isOn: boolean;
+}
+
+function Lights({ isOn }: LightsProps) {
+  const ambientRef = useRef<any>(null);
+  const directionalRef = useRef<any>(null);
+  const pointRef = useRef<any>(null);
+
+  useFrame(() => {
+    if (!ambientRef.current || !directionalRef.current || !pointRef.current) return;
+
+    // Smoothly tween intensity based on switch state
+    const targetIntensity = isOn ? 1.0 : 0.01;
+    const targetAmbient = isOn ? 0.3 : 0.01;
+    const currentAmbient = ambientRef.current.intensity;
+    const currentDirectional = directionalRef.current.intensity;
+    const currentPoint = pointRef.current.intensity;
+
+    // Tween over ~300ms for smooth fade
+    ambientRef.current.intensity += (targetAmbient - currentAmbient) * 0.1;
+    directionalRef.current.intensity += (targetIntensity - currentDirectional) * 0.1;
+    pointRef.current.intensity += (isOn ? 1.2 : 0.01 - currentPoint) * 0.1;
+  });
+
+  return (
+    <>
+      <ambientLight ref={ambientRef} intensity={0.3} />
+      <directionalLight ref={directionalRef} position={[3, 4, 4]} intensity={1.0} />
+      <pointLight ref={pointRef} position={[-3.5, 1.5, 2.5]} intensity={1.2} color="#bcd4ff" />
+    </>
+  );
+}
+
 export function DiscoBallScene({
   roughness = DEFAULT_PRESET.roughness,
   maxTilt = DEFAULT_PRESET.maxTilt,
@@ -283,11 +353,33 @@ export function DiscoBallScene({
   const reducedMotion = useReducedMotion();
   const rotationRef = useRef(0);
   const [loadHdri, setLoadHdri] = useState(false);
+  const [isOn, setIsOn] = useState(true);
+  const [showAnimation, setShowAnimation] = useState(true);
+
+  // Prime drei's loader cache for both HDRIs up front — Environment only
+  // parses + PMREM-generates a file the first time it's requested, so without
+  // this the first switch to the dark HDRI stalls while that happens live.
+  useEffect(() => {
+    useEnvironment.preload({ files: hdriPath });
+    useEnvironment.preload({ files: "/hdris/dark2.hdr" });
+  }, [hdriPath]);
 
   useEffect(() => {
     const timer = setTimeout(() => setLoadHdri(true), 100);
     return () => clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    if (isOn) {
+      // Delay animation start by 100ms when turning ON
+      const timer = setTimeout(() => setShowAnimation(true), 100);
+      return () => clearTimeout(timer);
+    } else {
+      // Animation stops immediately when turning OFF
+      setShowAnimation(false);
+    }
+  }, [isOn]);
+
 
   return (
     <div className="h-full w-full" style={{ display: 'contents' }}>
@@ -302,22 +394,28 @@ export function DiscoBallScene({
             reflected as glints; the HDRI supplies the broader colour wash. */}
         <PerformanceMonitor />
         <CameraPositioner />
-        <ambientLight intensity={0.3} />
-        <directionalLight position={[3, 4, 4]} intensity={1.0} />
-        <pointLight position={[-3.5, 1.5, 2.5]} intensity={1.2} color="#bcd4ff" />
-        <DiscoWallGlow rotationRef={rotationRef} animate={!reducedMotion} />
-        <HangingString />
+        <Lights isOn={isOn} />
+        <DiscoWallGlow rotationRef={rotationRef} animate={!reducedMotion && showAnimation} />
+        <HangingString isOn={isOn} />
         <DiscoBall
-          animate={!reducedMotion}
+          animate={!reducedMotion && isOn}
+          isOn={isOn}
           roughness={roughness}
           maxTilt={maxTilt}
           rotationSpeed={rotationSpeed}
           rotationRef={rotationRef}
         />
-        {/* HDRI loads deferred (100ms after initial render) so it doesn't block
-            the first paint. The scene renders with lights alone until it arrives. */}
-        {loadHdri && <Environment files={hdriPath} />}
+        {/* HDRI swapping with pre-loaded files for instant transitions */}
+        {loadHdri && <Environment files={isOn ? hdriPath : '/hdris/dark2.hdr'} intensity={1} />}
       </SceneCanvas>
+
+      {/* Quick toggle button for testing */}
+      <button
+        onClick={() => setIsOn(!isOn)}
+        className="fixed top-4 right-4 z-50 px-4 py-2 bg-white text-black rounded-lg shadow-lg font-medium hover:bg-gray-200 transition-colors"
+      >
+        {isOn ? '🔆 ON' : '🌙 OFF'}
+      </button>
     </div>
   );
 }

@@ -425,7 +425,7 @@ export function DiscoWallGlow({ rotationRef, animate }: DiscoWallGlowProps) {
     updateLayerCenters(material.uniforms.uCenters2.value, layer2Statics, LAYER2, rotationRef.current, timeRef.current);
   });
 
-  return (
+  return animate ? (
     <mesh ref={meshRef} position={[0, 0, WALL_DISTANCE_FROM_CAMERA]} scale={[-1, 1, 1]}>
       {/* Position the wall WALL_DISTANCE_FROM_CAMERA units in front of the origin,
           so it sits 8 units beyond where the camera orbits (radius 6). This ensures
@@ -442,5 +442,5 @@ export function DiscoWallGlow({ rotationRef, animate }: DiscoWallGlowProps) {
         side={2}
       />
     </mesh>
-  );
+  ) : null;
 }
