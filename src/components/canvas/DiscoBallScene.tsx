@@ -238,9 +238,8 @@ export function DiscoBallScene({
             reflected as glints; the HDRI supplies the broader colour wash. */}
         <CameraPositioner />
         <ambientLight intensity={0.3} />
-        <directionalLight position={[3, 4, 4]} intensity={1.4} />
-        <pointLight position={[-3.5, 1.5, 2.5]} intensity={2.4} color="#bcd4ff" />
-        <pointLight position={[3, -1, 3]} intensity={2.1} color="#ffe8c2" />
+        <directionalLight position={[3, 4, 4]} intensity={1.0} />
+        <pointLight position={[-3.5, 1.5, 2.5]} intensity={1.2} color="#bcd4ff" />
         <DiscoWallGlow rotationRef={rotationRef} animate={!reducedMotion} />
         <HangingString />
         <DiscoBall
