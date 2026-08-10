@@ -2,7 +2,7 @@
 
 import { Environment } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { CanvasTexture, Vector2, type Mesh } from "three";
 import { DiscoWallGlow } from "@/components/canvas/DiscoWallGlow";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
@@ -20,7 +20,7 @@ const EQUATOR_TILE_COUNT = 54;
 const MIN_TILES_PER_RING = 6;
 /** Grout width, as a fraction of each tile's own size. */
 const TILE_GAP_RATIO = 0.12;
-const TEXTURE_SIZE = 1024;
+const TEXTURE_SIZE = 512;
 
 const DEFAULT_PRESET = DISCO_BALL_PRESETS[0];
 
@@ -224,6 +224,12 @@ export function DiscoBallScene({
 }: DiscoBallSceneProps) {
   const reducedMotion = useReducedMotion();
   const rotationRef = useRef(0);
+  const [loadHdri, setLoadHdri] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setLoadHdri(true), 100);
+    return () => clearTimeout(timer);
+  }, []);
 
   return (
     <div className="h-full w-full" style={{ display: 'contents' }}>
@@ -249,9 +255,9 @@ export function DiscoBallScene({
           rotationSpeed={rotationSpeed}
           rotationRef={rotationRef}
         />
-        {/* No `background` prop: the HDRI lights the ball but stays invisible,
-            keeping the page's flat dark backdrop. */}
-        <Environment files={hdriPath} />
+        {/* HDRI loads deferred (100ms after initial render) so it doesn't block
+            the first paint. The scene renders with lights alone until it arrives. */}
+        {loadHdri && <Environment files={hdriPath} />}
       </SceneCanvas>
     </div>
   );
