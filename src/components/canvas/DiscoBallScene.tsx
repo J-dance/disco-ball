@@ -406,7 +406,7 @@ export function DiscoBallScene({
           rotationRef={rotationRef}
         />
         {/* HDRI swapping with pre-loaded files for instant transitions */}
-        {loadHdri && <Environment files={isOn ? hdriPath : '/hdris/dark2.hdr'} intensity={1} />}
+        {loadHdri && <Environment files={isOn ? hdriPath : '/hdris/dark2.hdr'} />}
       </SceneCanvas>
 
       {/* Quick toggle button for testing */}
