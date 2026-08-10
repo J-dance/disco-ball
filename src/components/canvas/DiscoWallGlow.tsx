@@ -17,8 +17,21 @@ const CAMERA_FOV_DEGREES = 42;
  * the sparkle pattern covers the entire visible area with safety margin.
  */
 const WALL_OVERSCAN = 1.8;
-/** Bowl curvature as a fraction of the wall's height. */
-const WALL_DEPTH_RATIO = 0.8;
+/**
+ * Bowl curvature as a fraction of the wall's height.
+ * Defines how deep the concave wall curves inward (toward the camera).
+ *
+ * How adjusting affects the visual:
+ * - Higher values (e.g., 1.0–1.2) = deeper bowl, more pronounced inward curve
+ *   Creates a more immersive, surrounding effect; the wall wraps around more.
+ * - Lower values (e.g., 0.4–0.6) = shallower bowl, flatter backdrop
+ *   Feels more like a flat screen; less enveloping spatial sensation.
+ * - Value of 0 = completely flat plane (no curvature at all)
+ *
+ * Current value 0.8 balances depth perception with not being too extreme.
+ * Adjust based on how immersive you want the glow wall to feel around the disco ball.
+ */
+const WALL_DEPTH_RATIO = 0.5;
 
 interface GlowLayerConfig {
   /**
@@ -100,8 +113,8 @@ interface GlowLayerConfig {
 const LAYER1: GlowLayerConfig = {
   circleCount: 140,
   speedMultiplier: 0.4, // Slower scroll = feels more distant
-  baseRadius: 0.005,
-  sizeVariationRange: [0.6, 0.9], // Smaller overall, dim range
+  baseRadius: 0.006,
+  sizeVariationRange: [0.8, 1.0], // Smaller overall, dim range
   opacityRange: [0.25, 0.65], // Dimmer, more subdued — background effect
   motionVariationRange: [0.1, 1.0],
   seedScale: [0.1, 0.3],
@@ -118,10 +131,10 @@ const LAYER1: GlowLayerConfig = {
  */
 const LAYER2: GlowLayerConfig = {
   circleCount: 100, // Fewer circles but brighter = more impactful
-  speedMultiplier: 0.58, // Faster scroll than LAYER1 = parallax illusion
-  baseRadius: 0.0068, // Same base as LAYER1, but size/opacity variation makes it appear closer
+  speedMultiplier: 0.5, // Faster scroll than LAYER1 = parallax illusion
+  baseRadius: 0.008, // Same base as LAYER1, but size/opacity variation makes it appear closer
   sizeVariationRange: [0.9, 1.1], // Slightly larger range, less constrained
-  opacityRange: [0.7, 0.9], // Brighter, more opaque — foreground effect
+  opacityRange: [0.7, 0.85], // Brighter, more opaque — foreground effect
   motionVariationRange: [0.1, 1.0],
   seedScale: [0.15, 0.35], // Different seed scale than LAYER1 to avoid pattern overlap
   seedOffset: [100, 100], // Offset prevents circles from stacking atop LAYER1
@@ -139,6 +152,8 @@ interface LayerStatics {
   motionVariation: Float32Array;
   /** Packed [radius0, opacity0, radius1, opacity1, ...] — neither changes over time, so this uploads to the GPU once. */
   radiusOpacity: Float32Array;
+  /** Time-based twinkle pulse for each circle, updated every frame. */
+  twinklePulse: Float32Array;
 }
 
 /**
@@ -167,6 +182,8 @@ function createLayerStatics(config: GlowLayerConfig): LayerStatics {
   // Packed array: [radius0, opacity0, radius1, opacity1, ...]
   // Neither radius nor opacity changes after init, so this data never updates
   const radiusOpacity = new Float32Array(circleCount * 2);
+  // Time-based twinkle pulse: updated every frame to create brightness oscillation
+  const twinklePulse = new Float32Array(circleCount);
 
   for (let i = 0; i < circleCount; i++) {
     // Create a unique seed pair for this circle, derived from its index
@@ -198,9 +215,12 @@ function createLayerStatics(config: GlowLayerConfig): LayerStatics {
     // sampled from opacityRange (e.g., [0.25, 0.65] for LAYER1, [0.7, 1.0] for LAYER2)
     // Visual effect: dimmer circles appear more distant; brighter circles pop
     radiusOpacity[i * 2 + 1] = pseudoRandom(seedX + 4.5, seedY + 4.5) * (opacityMax - opacityMin) + opacityMin;
+
+    // Initialize twinkle pulse (will be updated each frame)
+    twinklePulse[i] = 0;
   }
 
-  return { randY, baseX, motionVariation, radiusOpacity };
+  return { randY, baseX, motionVariation, radiusOpacity, twinklePulse };
 }
 
 /**
@@ -222,7 +242,7 @@ function updateLayerCenters(
   uTime: number,
 ) {
   const { circleCount, speedMultiplier } = config;
-  const { randY, baseX, motionVariation } = statics;
+  const { randY, baseX, motionVariation, twinklePulse } = statics;
 
   for (let i = 0; i < circleCount; i++) {
     // Horizontal scroll tied to ball rotation (uRotation) with layer-specific speed
@@ -243,6 +263,11 @@ function updateLayerCenters(
     // 0.012 is the amplitude; motionVariation[i] scales it
     // Visual effect: circles seem to "breathe" or drift naturally in 3D space
     const timeDevY = Math.cos(uTime * 0.6 + i * 0.7) * 0.012 * motionVariation[i];
+
+    // Brightness twinkle: pulsing opacity to create twinkling effect
+    // sin(uTime * 1.2 + i * 0.3) creates brightness oscillation unique to each circle
+    // Adjust 0.3 multiplier to increase/decrease twinkle intensity (0.2–0.5 range recommended)
+    twinklePulse[i] = 0.4 * Math.sin(uTime * 1.6 + i * 0.3);
 
     // Final position: scroll + bobbing
     // The scroll anchors each circle's motion to the ball rotation (parallax effect)
@@ -266,8 +291,10 @@ const fragmentShader = `
   // Circle data for each layer
   uniform vec2 uCenters1[${LAYER1.circleCount}];     // X, Y position of each circle in LAYER1
   uniform vec2 uRadiusOpacity1[${LAYER1.circleCount}]; // [radius, opacity] packed for each circle
+  uniform float uTwinklePulse1[${LAYER1.circleCount}]; // Brightness pulse for each circle in LAYER1
   uniform vec2 uCenters2[${LAYER2.circleCount}];     // X, Y position of each circle in LAYER2
   uniform vec2 uRadiusOpacity2[${LAYER2.circleCount}]; // [radius, opacity] packed for each circle
+  uniform float uTwinklePulse2[${LAYER2.circleCount}]; // Brightness pulse for each circle in LAYER2
 
   /**
    * Renders a single glowing circle with soft, blurred edges.
@@ -289,7 +316,7 @@ const fragmentShader = `
     float d = length(pos - center);
     // smoothstep creates a smooth interpolation from 1.0 (inside) to 0.0 (outside)
     // The difference between the two thresholds determines blur width
-    return smoothstep(radius + 0.004, radius - 0.004, d);
+    return smoothstep(radius + 0.005, radius - 0.005, d);
   }
 
   void main() {
@@ -301,21 +328,28 @@ const fragmentShader = `
     float glow = 0.0;
 
     // Layer 1: Accumulate all background circles
-    // Each circle contributes: (soft-edged circle) * (its opacity value)
+    // Each circle contributes: (soft-edged circle) * (its opacity value) * (twinkle modulation)
     // Opacity darkens or brightens the circle independently of its size
     for (int i = 0; i < ${LAYER1.circleCount}; i++) {
       // circle() returns 0–1 based on distance to circle edge (soft falloff)
       // uRadiusOpacity1[i].x = the circle's radius (size of the sparkle)
       // uRadiusOpacity1[i].y = the circle's opacity (brightness, from opacityRange)
-      // Multiply them: dim circles contribute less glow, bright circles pop more
-      glow += circle(pos, uCenters1[i], uRadiusOpacity1[i].x) * uRadiusOpacity1[i].y;
+      // uTwinklePulse1[i] = time-based brightness modulation for twinkling effect
+      // Clamp twinkle to ±30% of base opacity so it stays within configured range
+      float opacityBase1 = uRadiusOpacity1[i].y;
+      float twinked1 = opacityBase1 * (1.0 + uTwinklePulse1[i]);
+      float finalOpacity1 = clamp(twinked1, opacityBase1 * 0.7, opacityBase1 * 1.3);
+      glow += circle(pos, uCenters1[i], uRadiusOpacity1[i].x) * finalOpacity1;
     }
 
     // Layer 2: Accumulate all foreground circles
     // Same logic as Layer 1, but with different circles, sizes, and opacities
     // The two layers stack additively due to the outer loop accumulation
     for (int i = 0; i < ${LAYER2.circleCount}; i++) {
-      glow += circle(pos, uCenters2[i], uRadiusOpacity2[i].x) * uRadiusOpacity2[i].y;
+      float opacityBase2 = uRadiusOpacity2[i].y;
+      float twinked2 = opacityBase2 * (1.0 + uTwinklePulse2[i]);
+      float finalOpacity2 = clamp(twinked2, opacityBase2 * 0.7, opacityBase2 * 1.3);
+      glow += circle(pos, uCenters2[i], uRadiusOpacity2[i].x) * finalOpacity2;
     }
 
     // Clamp total glow to 0–1 range so overlapping circles don't exceed max brightness
@@ -364,8 +398,10 @@ export function DiscoWallGlow({ rotationRef, animate }: DiscoWallGlowProps) {
     () => ({
       uCenters1: { value: new Float32Array(LAYER1.circleCount * 2) },
       uRadiusOpacity1: { value: layer1Statics.radiusOpacity },
+      uTwinklePulse1: { value: layer1Statics.twinklePulse },
       uCenters2: { value: new Float32Array(LAYER2.circleCount * 2) },
       uRadiusOpacity2: { value: layer2Statics.radiusOpacity },
+      uTwinklePulse2: { value: layer2Statics.twinklePulse },
     }),
     [layer1Statics, layer2Statics],
   );
