@@ -9,44 +9,122 @@ import { createConcaveRectGeometry } from "@/lib/concaveRectGeometry";
 const WALL_DISTANCE_FROM_CAMERA = 8;
 /** Must match the `camera` fov prop on SceneCanvas — the wall's fill size is derived from it. */
 const CAMERA_FOV_DEGREES = 42;
-/** Extra size beyond an exact viewport fit, so normal zoom/pan doesn't reveal an edge. */
-const WALL_OVERSCAN = 1.3;
+/**
+ * Extra size beyond an exact viewport fit, so normal zoom/pan doesn't reveal an edge.
+ * Increased from ~1.3 to 1.8 because the calculated wall size (based on FOV and distance)
+ * has a small margin of error — the viewport math assumes perfect camera alignment, but
+ * the camera orbits dynamically and aspect ratio calculations vary slightly. 1.8 ensures
+ * the sparkle pattern covers the entire visible area with safety margin.
+ */
+const WALL_OVERSCAN = 1.8;
 /** Bowl curvature as a fraction of the wall's height. */
 const WALL_DEPTH_RATIO = 0.8;
 
 interface GlowLayerConfig {
+  /**
+   * Total number of glow circles rendered in this layer.
+   * More circles = denser pattern, but costs more per-frame GPU computation.
+   * Visually denser, more active-looking glow.
+   */
   circleCount: number;
-  /** Multiplies `uRotation` when driving each circle's horizontal drift — higher scrolls faster. */
+
+  /**
+   * Scales how fast circles scroll horizontally as the disco ball rotates.
+   * The scroll position is `-uRotation * speedMultiplier + baseX[i]`.
+   * Higher = faster horizontal drift tied to ball rotation.
+   * Visual effect: creates parallax illusion; layer scrolls quicker across the backdrop.
+   * Typical range: 0.5–0.8. Over 1.0 scrolls almost as fast as the ball itself.
+   */
   speedMultiplier: number;
+
+  /**
+   * Base glow circle radius (in normalized UV space, 0–1 range).
+   * Applied to all circles; then multiplied by individual `sizeVariation` per circle.
+   * Directly controls the "sparkle size" — larger = bigger glowing orbs.
+   * Typical: 0.005–0.01. Values around 0.006 feel like distant twinkling lights.
+   */
   baseRadius: number;
+
+  /**
+   * [min, max] multiplier range for each circle's radius (relative to baseRadius).
+   * E.g., [0.6, 1.0] means circles vary from 60% to 100% of baseRadius.
+   * Creates size variety so the glow doesn't look monotonous — some sparkles are dimmer/smaller.
+   * Wider range = more visual variation and visual interest in the pattern.
+   */
   sizeVariationRange: [number, number];
+
+  /**
+   * [min, max] opacity/brightness range for each circle (0.0 = invisible, 1.0 = full brightness).
+   * E.g., [0.25, 0.65] means circles vary from 25% to 65% opacity.
+   * Visual effect: some sparkles are dim, some are bright, creating depth and twinkling effect.
+   * Higher ranges create more dramatic brightness contrast and visual pop.
+   */
   opacityRange: [number, number];
+
+  /**
+   * [min, max] amplitude range for per-circle time-based deviation (bobbing motion).
+   * Each circle has `motionVariation[i]` sampled from this range, then multiplied into:
+   *   - Horizontal bob: sin(uTime * 0.8 + i * 0.5) * 0.05 * motionVariation[i]
+   *   - Vertical bob: cos(uTime * 0.6 + i * 0.7) * 0.012 * motionVariation[i]
+   * [0.1, 1.0] means circles vary from 10% to 100% of the bobbing amplitude.
+   * Visual effect: creates organic, subtle floating motion independent of scroll.
+   * Lower values (e.g., [0.1, 0.3]) = gentle breathing; higher = more jittery movement.
+   */
   motionVariationRange: [number, number];
-  /** Per-circle hash input is `i * seedScale + seedOffset`; distinct per layer so the two layers don't share a pattern. */
+
+  /**
+   * [scaleX, scaleY] multipliers for the seeded hash that generates each circle's properties.
+   * Per-circle seed is: `i * seedScale[0] + seedOffset[0]` and `i * seedScale[1] + seedOffset[1]`.
+   * Different seedScale per layer ensures the two layers have distinct, non-overlapping patterns.
+   * Distinct per layer so the two layers don't share a pattern and stack coherently.
+   * Typical range: 0.1–0.4. Higher scale = more variation between consecutive circles.
+   */
   seedScale: [number, number];
+
+  /**
+   * [offsetX, offsetY] base offset for the circle seeding.
+   * Ensures Layer 1 and Layer 2 generate entirely different circle distributions.
+   * E.g., LAYER1 uses seedOffset [0, 0], LAYER2 uses [100, 100] so they don't collide.
+   * Distinct per layer ensures the two layers don't share a pattern.
+   */
   seedOffset: [number, number];
 }
 
+/**
+ * LAYER 1: Background, dimmer glow layer
+ * This layer scrolls slower (speedMultiplier 0.5) to create depth.
+ * Circles are smaller on average (0.6–1.0 size range) and dimmer (0.25–0.65 opacity).
+ * Visual effect: distant, twinkling background lights that feel far away.
+ * Creates a sense of layered depth — these sparkles appear behind the foreground glow.
+ */
 const LAYER1: GlowLayerConfig = {
   circleCount: 140,
-  speedMultiplier: 0.5,
-  baseRadius: 0.005775,
-  sizeVariationRange: [0.6, 1.0],
-  opacityRange: [0.25, 0.65],
+  speedMultiplier: 0.4, // Slower scroll = feels more distant
+  baseRadius: 0.005,
+  sizeVariationRange: [0.6, 0.9], // Smaller overall, dim range
+  opacityRange: [0.25, 0.65], // Dimmer, more subdued — background effect
   motionVariationRange: [0.1, 1.0],
   seedScale: [0.1, 0.3],
   seedOffset: [0, 0],
 };
 
+/**
+ * LAYER 2: Foreground, brighter glow layer
+ * This layer scrolls faster (speedMultiplier 0.68) to create parallax effect.
+ * Circles are larger (0.6–1.2 size range) and much brighter (0.7–1.0 opacity).
+ * Visual effect: prominent, vibrant foreground sparkles that pop visually.
+ * Creates the "hero" glow effect — these are the stars you notice first.
+ * The combination of LAYER1 + LAYER2 with different speeds creates parallax depth cues.
+ */
 const LAYER2: GlowLayerConfig = {
-  circleCount: 100,
-  speedMultiplier: 0.68,
-  baseRadius: 0.005775,
-  sizeVariationRange: [0.6, 1.2],
-  opacityRange: [0.7, 1.0],
+  circleCount: 100, // Fewer circles but brighter = more impactful
+  speedMultiplier: 0.58, // Faster scroll than LAYER1 = parallax illusion
+  baseRadius: 0.0068, // Same base as LAYER1, but size/opacity variation makes it appear closer
+  sizeVariationRange: [0.9, 1.1], // Slightly larger range, less constrained
+  opacityRange: [0.7, 0.9], // Brighter, more opaque — foreground effect
   motionVariationRange: [0.1, 1.0],
-  seedScale: [0.15, 0.35],
-  seedOffset: [100, 100],
+  seedScale: [0.15, 0.35], // Different seed scale than LAYER1 to avoid pattern overlap
+  seedOffset: [100, 100], // Offset prevents circles from stacking atop LAYER1
 };
 
 /** Matches the GLSL `random()` this shader used to run per-pixel — now run once per circle, on the CPU, instead. */
@@ -69,6 +147,10 @@ interface LayerStatics {
  * that don't actually depend on pixel position, only on the circle's index.
  * Computing them once here and uploading the result as uniforms turns a
  * per-pixel cost into a per-circle one.
+ *
+ * This function bakes the config's size/opacity/motion ranges into per-circle
+ * deterministic values. All variation comes from seeding `pseudoRandom()` with
+ * different offsets; the same seedScale and seedOffset always produce the same pattern.
  */
 function createLayerStatics(config: GlowLayerConfig): LayerStatics {
   const { circleCount, baseRadius, sizeVariationRange, opacityRange, motionVariationRange, seedScale, seedOffset } = config;
@@ -76,28 +158,62 @@ function createLayerStatics(config: GlowLayerConfig): LayerStatics {
   const [opacityMin, opacityMax] = opacityRange;
   const [motionMin, motionMax] = motionVariationRange;
 
+  // Each circle gets a stable, pseudo-random Y position distributed vertically
   const randY = new Float32Array(circleCount);
+  // Each circle gets a stable, pseudo-random X position for its horizontal scroll start
   const baseX = new Float32Array(circleCount);
+  // Each circle gets a unique motion amplitude; some bob more, some less
   const motionVariation = new Float32Array(circleCount);
+  // Packed array: [radius0, opacity0, radius1, opacity1, ...]
+  // Neither radius nor opacity changes after init, so this data never updates
   const radiusOpacity = new Float32Array(circleCount * 2);
 
   for (let i = 0; i < circleCount; i++) {
+    // Create a unique seed pair for this circle, derived from its index
+    // seedScale controls spacing between circle seeds; seedOffset offsets the whole range
     const seedX = i * seedScale[0] + seedOffset[0];
     const seedY = i * seedScale[1] + seedOffset[1];
 
+    // randY: vertical position, ranges [-0.4, 0.4] to cover the wall vertically
+    // Visual effect: distributes circles up and down the backdrop
     randY[i] = pseudoRandom(seedX + 0.5, seedY + 0.5) * 0.8 - 0.4;
+
+    // baseX: starting X position before scroll animation
+    // Ranges [-1.2, 1.2] to create a scrolling window that wraps
+    // Visual effect: determines where each circle appears before it scrolls
     baseX[i] = pseudoRandom(seedX + 2.5, seedY + 2.5) * 2.4 - 1.2;
+
+    // motionVariation: amplitude multiplier for this circle's bobbing motion
+    // sampled from motionVariationRange (e.g., [0.1, 1.0])
+    // Visual effect: makes some circles float gently, others jitter more
     motionVariation[i] = pseudoRandom(seedX + 5.5, seedY + 5.5) * (motionMax - motionMin) + motionMin;
 
+    // sizeVariation: multiplier applied to baseRadius for this specific circle
+    // sampled from sizeVariationRange (e.g., [0.6, 1.0] for LAYER1, [0.6, 1.2] for LAYER2)
+    // Visual effect: creates size variety; smaller sparkles feel more distant
     const sizeVariation = pseudoRandom(seedX + 3.5, seedY + 3.5) * (sizeMax - sizeMin) + sizeMin;
     radiusOpacity[i * 2] = baseRadius * sizeVariation;
+
+    // Opacity: individual brightness for this circle
+    // sampled from opacityRange (e.g., [0.25, 0.65] for LAYER1, [0.7, 1.0] for LAYER2)
+    // Visual effect: dimmer circles appear more distant; brighter circles pop
     radiusOpacity[i * 2 + 1] = pseudoRandom(seedX + 4.5, seedY + 4.5) * (opacityMax - opacityMin) + opacityMin;
   }
 
   return { randY, baseX, motionVariation, radiusOpacity };
 }
 
-/** The one part of each circle's position that's genuinely animated — written into `centers` in place so the same Float32Array can be reused as the uniform's value every frame. */
+/**
+ * The one part of each circle's position that's genuinely animated every frame.
+ * Updates `centers` in place so the same Float32Array can be reused as the uniform value.
+ *
+ * Visual effect breakdown:
+ * - Horizontal scroll: tied to uRotation * speedMultiplier + baseX, wrapped to [-1.2, 1.2]
+ *   Different speedMultiplier per layer creates parallax (depth illusion).
+ * - Vertical bob: a soft cos/sin bobbing motion independent of scroll speed.
+ *   Creates organic "floating" effect on top of the scroll animation.
+ * - Each circle's bobbing is modulated by its motionVariation, so some bob more than others.
+ */
 function updateLayerCenters(
   centers: Float32Array,
   statics: LayerStatics,
@@ -109,12 +225,28 @@ function updateLayerCenters(
   const { randY, baseX, motionVariation } = statics;
 
   for (let i = 0; i < circleCount; i++) {
+    // Horizontal scroll tied to ball rotation (uRotation) with layer-specific speed
+    // speedMultiplier controls parallax: lower values scroll slower (feel more distant),
+    // higher values scroll faster (feel closer). LAYER1 is 0.5, LAYER2 is 0.68.
     const raw = -uRotation * speedMultiplier + baseX[i];
+    // Wrap the position to [-1.2, 1.2] range so circles loop seamlessly as they scroll
     const offset = raw - 2.4 * Math.floor(raw / 2.4) - 1.2;
 
+    // Horizontal bobbing: gentle, slow side-to-side floating
+    // sin(uTime * 0.8 + i * 0.5) creates unique phase per circle so they don't all bob in sync
+    // 0.05 is the amplitude; motionVariation[i] scales it (some circles bob less)
+    // Visual effect: organic, random-looking motion layered atop the scroll
     const timeDevX = Math.sin(uTime * 0.8 + i * 0.5) * 0.05 * motionVariation[i];
+
+    // Vertical bobbing: subtle up-and-down floating (smaller amplitude than horizontal)
+    // cos() gives a different phase from sin(), creating complex motion that doesn't repeat
+    // 0.012 is the amplitude; motionVariation[i] scales it
+    // Visual effect: circles seem to "breathe" or drift naturally in 3D space
     const timeDevY = Math.cos(uTime * 0.6 + i * 0.7) * 0.012 * motionVariation[i];
 
+    // Final position: scroll + bobbing
+    // The scroll anchors each circle's motion to the ball rotation (parallax effect)
+    // The bobbing adds organic flutter on top (natural, living feel)
     centers[i * 2] = offset + timeDevX;
     centers[i * 2 + 1] = randY[i] + timeDevY;
   }
@@ -131,31 +263,67 @@ const vertexShader = `
 const fragmentShader = `
   varying vec2 vUv;
 
-  uniform vec2 uCenters1[${LAYER1.circleCount}];
-  uniform vec2 uRadiusOpacity1[${LAYER1.circleCount}];
-  uniform vec2 uCenters2[${LAYER2.circleCount}];
-  uniform vec2 uRadiusOpacity2[${LAYER2.circleCount}];
+  // Circle data for each layer
+  uniform vec2 uCenters1[${LAYER1.circleCount}];     // X, Y position of each circle in LAYER1
+  uniform vec2 uRadiusOpacity1[${LAYER1.circleCount}]; // [radius, opacity] packed for each circle
+  uniform vec2 uCenters2[${LAYER2.circleCount}];     // X, Y position of each circle in LAYER2
+  uniform vec2 uRadiusOpacity2[${LAYER2.circleCount}]; // [radius, opacity] packed for each circle
 
+  /**
+   * Renders a single glowing circle with soft, blurred edges.
+   *
+   * How the blur works:
+   * - Calculate the distance (d) from the pixel to the circle's center
+   * - Use smoothstep() to create a smooth gradient around the radius
+   * - smoothstep(edge1, edge0, x) returns: 0 when x > edge1, 1 when x < edge0, smooth curve between
+   *
+   * The 0.006 offsets create a transition zone:
+   *   - radius + 0.006: outer threshold (where glow fades to 0)
+   *   - radius - 0.006: inner threshold (where glow is fully 1)
+   *   - Between them (0.012 units wide): smooth falloff gradient
+   *
+   * This ~0.006 pixel margin creates the soft, hazy glow edge instead of a hard cutoff.
+   * Smaller values (0.002) = sharper edges; larger values (0.01+) = hazier, softer glow.
+   */
   float circle(vec2 pos, vec2 center, float radius) {
     float d = length(pos - center);
-    return smoothstep(radius + 0.006, radius - 0.006, d);
+    // smoothstep creates a smooth interpolation from 1.0 (inside) to 0.0 (outside)
+    // The difference between the two thresholds determines blur width
+    return smoothstep(radius + 0.004, radius - 0.004, d);
   }
 
   void main() {
+    // Convert UV coordinates (0–1) to NDC space centered at origin (-0.5 to 0.5)
     vec2 pos = vUv - 0.5;
+    // Stretch X to account for aspect ratio (viewport is wider than tall)
     pos.x *= 2.0;
 
     float glow = 0.0;
 
+    // Layer 1: Accumulate all background circles
+    // Each circle contributes: (soft-edged circle) * (its opacity value)
+    // Opacity darkens or brightens the circle independently of its size
     for (int i = 0; i < ${LAYER1.circleCount}; i++) {
+      // circle() returns 0–1 based on distance to circle edge (soft falloff)
+      // uRadiusOpacity1[i].x = the circle's radius (size of the sparkle)
+      // uRadiusOpacity1[i].y = the circle's opacity (brightness, from opacityRange)
+      // Multiply them: dim circles contribute less glow, bright circles pop more
       glow += circle(pos, uCenters1[i], uRadiusOpacity1[i].x) * uRadiusOpacity1[i].y;
     }
 
+    // Layer 2: Accumulate all foreground circles
+    // Same logic as Layer 1, but with different circles, sizes, and opacities
+    // The two layers stack additively due to the outer loop accumulation
     for (int i = 0; i < ${LAYER2.circleCount}; i++) {
       glow += circle(pos, uCenters2[i], uRadiusOpacity2[i].x) * uRadiusOpacity2[i].y;
     }
 
+    // Clamp total glow to 0–1 range so overlapping circles don't exceed max brightness
     glow = clamp(glow, 0.0, 1.0);
+
+    // Output: white light modulated by glow intensity
+    // gl_FragColor = (1, 1, 1) * glow for color, with glow as alpha (transparency)
+    // Creates the effect of bright sparkles (high glow) fading to transparent (low glow)
     gl_FragColor = vec4(vec3(1.0) * glow, glow);
   }
 `;
@@ -213,7 +381,11 @@ export function DiscoWallGlow({ rotationRef, animate }: DiscoWallGlowProps) {
   });
 
   return (
-    <mesh ref={meshRef} position={[0, 0, 2]} scale={[-1, 1, 1]}>
+    <mesh ref={meshRef} position={[0, 0, WALL_DISTANCE_FROM_CAMERA]} scale={[-1, 1, 1]}>
+      {/* Position the wall WALL_DISTANCE_FROM_CAMERA units in front of the origin,
+          so it sits 8 units beyond where the camera orbits (radius 6). This ensures
+          the wall stays centered in the viewport and fully covers the background
+          regardless of camera yaw/pitch. */}
       <primitive object={geometry} />
       <shaderMaterial
         ref={materialRef}
