@@ -10,6 +10,7 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { usePerformanceMonitor } from "@/hooks/usePerformanceMonitor";
 import { useSceneOrbitDrag } from "@/hooks/useSceneOrbitDrag";
 import { DISCO_BALL_PRESETS, DISCO_BALL_ROTATION_SPEED } from "@/lib/discoBall";
+import { PALETTE } from "@/lib/theme";
 
 const BALL_RADIUS = 0.8;
 const STRING_LENGTH = 2.2;
@@ -409,12 +410,39 @@ export function DiscoBallScene({
         {loadHdri && <Environment files={isOn ? hdriPath : '/hdris/dark2.hdr'} />}
       </SceneCanvas>
 
-      {/* Quick toggle button for testing */}
+      {/* Light on/off toggle — mirrors the Logo button's fixed position, size,
+          and rounded-border treatment on the opposite corner so both read as
+          one consistent set of chrome around the scene. */}
       <button
         onClick={() => setIsOn(!isOn)}
-        className="fixed top-4 right-4 z-50 rounded-lg border border-foreground/15 bg-surface/90 px-4 py-2 font-medium text-foreground shadow-lg backdrop-blur transition-colors hover:border-neon-yellow/50 hover:text-neon-yellow"
+        aria-label={isOn ? "Turn scene lights off" : "Turn scene lights on"}
+        aria-pressed={isOn}
+        className="fixed right-4 top-4 z-50 flex h-9 w-9 items-center justify-center rounded-lg border transition-all duration-300 hover:shadow-lg sm:right-6 sm:top-6 sm:h-10 sm:w-10"
+        style={{
+          borderColor: PALETTE.neonGold,
+          boxShadow: `0 0 10px ${PALETTE.neonGold}, inset 0 0 6px ${PALETTE.neonGold}30, 0 0 20px ${PALETTE.neonGold}40`,
+        }}
       >
-        {isOn ? '🔆 ON' : '🌙 OFF'}
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          className="h-4 w-4 sm:h-[18px] sm:w-[18px]"
+          style={{
+            color: isOn ? PALETTE.neonGold : `${PALETTE.neonGold}50`,
+            filter: isOn ? `drop-shadow(0 0 6px ${PALETTE.neonGold})` : "none",
+            transition: "color 300ms, filter 300ms",
+          }}
+        >
+          <path
+            d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.53.4.85 1.02.85 1.68V16a.5.5 0 0 0 .5.5h4.5a.5.5 0 0 0 .5-.5v-.52c0-.66.32-1.28.85-1.68A6 6 0 0 0 12 3Z"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill={isOn ? "currentColor" : "none"}
+            fillOpacity={isOn ? 0.18 : 0}
+          />
+        </svg>
       </button>
     </div>
   );
