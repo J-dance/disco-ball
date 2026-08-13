@@ -48,9 +48,11 @@ export function useSceneOrbitDrag({
 
   useEffect(() => {
     const canvas = gl.domElement;
+    canvas.classList.add("scene-orbit-draggable");
 
     const onPointerDown = (event: PointerEvent) => {
       isDragging.current = true;
+      canvas.classList.add("scene-orbit-dragging");
       lastPointer.current = { x: event.clientX, y: event.clientY };
     };
 
@@ -74,6 +76,7 @@ export function useSceneOrbitDrag({
 
     const endDrag = () => {
       isDragging.current = false;
+      canvas.classList.remove("scene-orbit-dragging");
       releasedAt.current = performance.now();
     };
 
@@ -86,6 +89,7 @@ export function useSceneOrbitDrag({
     window.addEventListener("pointercancel", endDrag);
 
     return () => {
+      canvas.classList.remove("scene-orbit-draggable", "scene-orbit-dragging");
       canvas.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", endDrag);
