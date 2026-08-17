@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "rea
 import { CanvasTexture, Color, Vector2, type Mesh, Texture } from "three";
 import { DiscoWallGlow } from "@/components/canvas/DiscoWallGlow";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { usePerformanceMonitor } from "@/hooks/usePerformanceMonitor";
 import { useSceneOrbitDrag } from "@/hooks/useSceneOrbitDrag";
@@ -13,6 +14,8 @@ import { DISCO_BALL_PRESETS, DISCO_BALL_ROTATION_SPEED } from "@/lib/discoBall";
 import { PALETTE } from "@/lib/theme";
 
 const BALL_RADIUS = 0.8;
+/** Smaller so the ball doesn't dominate the narrower mobile viewport. */
+const BALL_RADIUS_MOBILE = 0.6;
 const STRING_LENGTH = 2.2;
 
 /** Horizontal tile bands from pole to pole. */
@@ -141,11 +144,12 @@ interface DiscoBallProps {
   maxTilt: number;
   rotationSpeed: number;
   isOn: boolean;
+  radius: number;
   /** Shared with DiscoWallGlow so the wall's reflected pattern never drifts out of sync with the ball. */
   rotationRef: MutableRefObject<number>;
 }
 
-function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, rotationRef }: DiscoBallProps) {
+function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, radius, rotationRef }: DiscoBallProps) {
   const groupRef = useRef<any>(null);
   const materialRef = useRef<any>(null);
   const currentSpeedRef = useRef(0);
@@ -180,7 +184,7 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, rotationR
   return (
     <group ref={groupRef} position={[0, 0, 0]}>
       <mesh>
-        <sphereGeometry args={[BALL_RADIUS, 96, 96]} />
+        <sphereGeometry args={[radius, 96, 96]} />
         <meshStandardMaterial
           ref={materialRef}
           color={0xffffff}
@@ -242,9 +246,10 @@ function createTwistedNormalMap(): Texture | null {
 
 interface HangingStringProps {
   isOn: boolean;
+  ballRadius: number;
 }
 
-function HangingString({ isOn }: HangingStringProps) {
+function HangingString({ isOn, ballRadius }: HangingStringProps) {
   const groupRef = useRef<any>(null);
   const wireRef = useRef<any>(null);
   const ferruleRef = useRef<any>(null);
@@ -271,7 +276,7 @@ function HangingString({ isOn }: HangingStringProps) {
 
   // Sit the cylinder's midpoint half its length above the ball's crown so its
   // bottom end meets the surface. The -0.3 mirrors the ball's Y offset.
-  const topY = BALL_RADIUS - 0.3 + STRING_LENGTH / 2;
+  const topY = ballRadius - 0.3 + STRING_LENGTH / 2;
 
   return (
     <group ref={groupRef} position={[0, topY, 0]}>
@@ -358,6 +363,8 @@ export function DiscoBallScene({
   onLightChange,
 }: DiscoBallSceneProps) {
   const reducedMotion = useReducedMotion();
+  const isMobile = useIsMobile();
+  const ballRadius = isMobile ? BALL_RADIUS_MOBILE : BALL_RADIUS;
   const rotationRef = useRef(0);
   const [loadHdri, setLoadHdri] = useState(false);
   const [internalIsOn, setInternalIsOn] = useState(true);
@@ -406,13 +413,14 @@ export function DiscoBallScene({
         <CameraPositioner />
         <Lights isOn={isOn} />
         <DiscoWallGlow rotationRef={rotationRef} animate={!reducedMotion && showAnimation} />
-        <HangingString isOn={isOn} />
+        <HangingString isOn={isOn} ballRadius={ballRadius} />
         <DiscoBall
           animate={!reducedMotion && isOn}
           isOn={isOn}
           roughness={roughness}
           maxTilt={maxTilt}
           rotationSpeed={rotationSpeed}
+          radius={ballRadius}
           rotationRef={rotationRef}
         />
         {/* HDRI swapping with pre-loaded files for instant transitions */}
