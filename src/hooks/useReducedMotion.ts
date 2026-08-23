@@ -2,13 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-// Guarded for the server, where `window` doesn't exist. Assuming "motion is
-// fine" is the safe default: the real value is read as soon as this runs in the
-// browser, and the effect below keeps it current.
-function getInitialReducedMotion(): boolean {
-  if (typeof window === "undefined") return false;
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 /**
  * Tracks the user's OS-level "reduce motion" setting.
@@ -18,13 +12,27 @@ function getInitialReducedMotion(): boolean {
  * be switched off in JS.
  */
 export function useReducedMotion(): boolean {
-  // Lazy initialiser, not an effect: reading during the first render avoids a
-  // frame of animation playing before the preference is applied.
-  const [reduced, setReduced] = useState(getInitialReducedMotion);
+  // Always `false` on both the server and the client's first render — never
+  // read `matchMedia` in the initializer. Any real user with the OS-level
+  // preference actually turned on would have this read `true` on the
+  // client's first render while the server is forced to `false` (no
+  // `window` there), a guaranteed hydration mismatch for every one of
+  // them — React then discards and regenerates the mismatched subtree
+  // client side, which can leave refs/effects downstream in a broken state.
+  // The real value is applied a moment later, in the effect below, once
+  // we're safely past hydration — one frame of motion before it's gated
+  // off is an acceptable trade for not corrupting the initial render.
+  const [reduced, setReduced] = useState(false);
 
-  // Subscribe so the page responds if the preference is toggled mid-session.
   useEffect(() => {
-    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const query = window.matchMedia(REDUCED_MOTION_QUERY);
+    // Deliberately synchronous, not deferred — this is the one-time
+    // corrective read described above, not state derived from a prop/value
+    // available during render (this hook's whole reason to exist is that
+    // `matchMedia` isn't available then). The `change` listener below covers
+    // every update after this.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setReduced(query.matches);
     const handleChange = (event: MediaQueryListEvent) => setReduced(event.matches);
     query.addEventListener("change", handleChange);
     return () => query.removeEventListener("change", handleChange);
