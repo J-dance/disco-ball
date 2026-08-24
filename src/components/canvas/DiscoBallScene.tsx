@@ -317,6 +317,8 @@ interface DiscoBallSceneProps {
   hasScrolled?: boolean;
   isLightOn?: boolean;
   onLightChange?: (isOn: boolean) => void;
+  /** Fired once the WebGL canvas has been created and the scene's first frame is ready to paint — lets callers hold off revealing the ball until there's something to show. */
+  onReady?: () => void;
 }
 
 interface LightsProps {
@@ -361,6 +363,7 @@ export function DiscoBallScene({
   hasScrolled = false,
   isLightOn: externalIsLightOn,
   onLightChange,
+  onReady,
 }: DiscoBallSceneProps) {
   const reducedMotion = useReducedMotion();
   const isMobile = useIsMobile();
@@ -405,6 +408,7 @@ export function DiscoBallScene({
         camera={{ position: [0, 0, 6], fov: 42 }}
         frameloop={reducedMotion ? "demand" : "always"}
         fallback={null}
+        onCreated={() => onReady?.()}
       >
         {/* The ball is fully metallic, so it shows almost no diffuse shading —
             nearly everything visible is a reflection. These lights exist to be
