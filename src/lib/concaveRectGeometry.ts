@@ -39,19 +39,23 @@ export function createConcaveRectGeometry({
   const positions: number[] = [];
   const uvs: number[] = [];
 
+  // Normalizing against the larger of the two half-extents (rather than each
+  // axis's own half-extent) gives both axes the same physical curvature rate.
+  // Normalizing per-axis instead would force whichever axis is shorter to
+  // reach full depth over a much smaller physical span — on a narrow portrait
+  // viewport that makes the sides curve in sharply, crowding the foreground.
+  const halfExtent = Math.max(halfWidth, halfHeight);
+
   for (let row = 0; row < vertexCountY; row++) {
     const v = row / segmentsY;
     const y = (v - 0.5) * height;
-    const ny = y / halfHeight;
+    const ny = y / halfExtent;
 
     for (let col = 0; col < vertexCountX; col++) {
       const u = col / segmentsX;
       const x = (u - 0.5) * width;
-      const nx = x / halfWidth;
+      const nx = x / halfExtent;
 
-      // Normalizing nx/ny before squaring keeps the bowl's falloff shape
-      // consistent regardless of width/height, so a wide-screen rect doesn't
-      // curve more aggressively on one axis than the other.
       const z = -depth * (nx * nx + ny * ny);
 
       positions.push(x, y, z);

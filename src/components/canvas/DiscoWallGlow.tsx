@@ -4,6 +4,8 @@ import { useThree, useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import { AdditiveBlending, type Mesh, type ShaderMaterial } from "three";
 import { createConcaveRectGeometry } from "@/lib/concaveRectGeometry";
+import { BALL_RADIUS_MAX, BALL_RADIUS_MIN } from "@/lib/discoBall";
+import { lerp, sceneScaleFactor } from "@/lib/responsiveScale";
 
 /** Distance from the camera's default orbit position to the wall, in scene units — matches the old partial-sphere's radius so the backdrop sits where it used to. */
 const WALL_DISTANCE_FROM_CAMERA = 8;
@@ -297,6 +299,14 @@ const vertexShader = `
 const fragmentShader = `
   varying vec2 vUv;
 
+  // Wall's actual width/height ratio, so pos.x scales correctly on any viewport
+  // (portrait mobile has a much narrower aspect than desktop landscape).
+  uniform float uAspect;
+
+  // Scales every circle's radius down in step with the disco ball's own
+  // radius, so the sparkles stay proportional to the ball on narrow viewports.
+  uniform float uRadiusScale;
+
   // Circle data for each layer
   uniform vec2 uCenters1[${LAYER1.circleCount}];     // X, Y position of each circle in LAYER1
   uniform vec2 uRadiusOpacity1[${LAYER1.circleCount}]; // [radius, opacity] packed for each circle
@@ -331,8 +341,8 @@ const fragmentShader = `
   void main() {
     // Convert UV coordinates (0–1) to NDC space centered at origin (-0.5 to 0.5)
     vec2 pos = vUv - 0.5;
-    // Stretch X to account for aspect ratio (viewport is wider than tall)
-    pos.x *= 2.0;
+    // Stretch X to account for the wall's actual aspect ratio
+    pos.x *= uAspect;
 
     float glow = 0.0;
 
@@ -348,7 +358,7 @@ const fragmentShader = `
       float opacityBase1 = uRadiusOpacity1[i].y;
       float twinked1 = opacityBase1 * (1.0 + uTwinklePulse1[i]);
       float finalOpacity1 = clamp(twinked1, opacityBase1 * 0.7, opacityBase1 * 1.3);
-      glow += circle(pos, uCenters1[i], uRadiusOpacity1[i].x) * finalOpacity1;
+      glow += circle(pos, uCenters1[i], uRadiusOpacity1[i].x * uRadiusScale) * finalOpacity1;
     }
 
     // Layer 2: Accumulate all foreground circles
@@ -358,7 +368,7 @@ const fragmentShader = `
       float opacityBase2 = uRadiusOpacity2[i].y;
       float twinked2 = opacityBase2 * (1.0 + uTwinklePulse2[i]);
       float finalOpacity2 = clamp(twinked2, opacityBase2 * 0.7, opacityBase2 * 1.3);
-      glow += circle(pos, uCenters2[i], uRadiusOpacity2[i].x) * finalOpacity2;
+      glow += circle(pos, uCenters2[i], uRadiusOpacity2[i].x * uRadiusScale) * finalOpacity2;
     }
 
     // Clamp total glow to 0–1 range so overlapping circles don't exceed max brightness
@@ -405,6 +415,8 @@ export function DiscoWallGlow({ rotationRef, animate }: DiscoWallGlowProps) {
 
   const uniforms = useMemo(
     () => ({
+      uAspect: { value: 1 }, // corrected every frame in useFrame below
+      uRadiusScale: { value: 1 }, // corrected every frame in useFrame below
       uCenters1: { value: new Float32Array(LAYER1.circleCount * 2) },
       uRadiusOpacity1: { value: layer1Statics.radiusOpacity },
       uTwinklePulse1: { value: layer1Statics.twinklePulse },
@@ -421,6 +433,8 @@ export function DiscoWallGlow({ rotationRef, animate }: DiscoWallGlowProps) {
 
     timeRef.current += delta;
 
+    material.uniforms.uAspect.value = viewport.aspect;
+    material.uniforms.uRadiusScale.value = lerp(BALL_RADIUS_MIN / BALL_RADIUS_MAX, 1, sceneScaleFactor(viewport.aspect));
     updateLayerCenters(material.uniforms.uCenters1.value, layer1Statics, LAYER1, rotationRef.current, timeRef.current);
     updateLayerCenters(material.uniforms.uCenters2.value, layer2Statics, LAYER2, rotationRef.current, timeRef.current);
   });

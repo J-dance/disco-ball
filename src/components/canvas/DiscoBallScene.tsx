@@ -6,16 +6,13 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "rea
 import { CanvasTexture, Color, Vector2, type Mesh, Texture } from "three";
 import { DiscoWallGlow } from "@/components/canvas/DiscoWallGlow";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
-import { useIsMobile } from "@/hooks/useIsMobile";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { usePerformanceMonitor } from "@/hooks/usePerformanceMonitor";
 import { useSceneOrbitDrag } from "@/hooks/useSceneOrbitDrag";
-import { DISCO_BALL_PRESETS, DISCO_BALL_ROTATION_SPEED } from "@/lib/discoBall";
+import { useViewportAspect } from "@/hooks/useViewportAspect";
+import { BALL_RADIUS_MAX, BALL_RADIUS_MIN, DISCO_BALL_PRESETS, DISCO_BALL_ROTATION_SPEED } from "@/lib/discoBall";
+import { lerp, sceneScaleFactor } from "@/lib/responsiveScale";
 import { PALETTE } from "@/lib/theme";
-
-const BALL_RADIUS = 0.8;
-/** Smaller so the ball doesn't dominate the narrower mobile viewport. */
-const BALL_RADIUS_MOBILE = 0.6;
 const STRING_LENGTH = 2.2;
 
 /** Horizontal tile bands from pole to pole. */
@@ -366,8 +363,8 @@ export function DiscoBallScene({
   onReady,
 }: DiscoBallSceneProps) {
   const reducedMotion = useReducedMotion();
-  const isMobile = useIsMobile();
-  const ballRadius = isMobile ? BALL_RADIUS_MOBILE : BALL_RADIUS;
+  const aspect = useViewportAspect();
+  const ballRadius = lerp(BALL_RADIUS_MIN, BALL_RADIUS_MAX, sceneScaleFactor(aspect));
   const rotationRef = useRef(0);
   const [loadHdri, setLoadHdri] = useState(false);
   const [internalIsOn, setInternalIsOn] = useState(true);
