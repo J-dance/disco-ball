@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+// Exported so one-off reduced-motion checks outside a component (e.g. a
+// click handler that can't call the hook) can use the same query string.
+export const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 /**
  * Tracks the user's OS-level "reduce motion" setting.
