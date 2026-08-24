@@ -1,15 +1,20 @@
 "use client";
 
 import { useEffect, useState, type RefObject } from "react";
-import { MOBILE_BREAKPOINT_PX } from "@/lib/breakpoints";
+import { useViewportAspect } from "@/hooks/useViewportAspect";
+import { lerp, sceneScaleFactor } from "@/lib/responsiveScale";
 
-// Share of the container's width used as the arc's radius. The disco ball's
+// Share of the container's width used as the arc's radius, at each end of
+// the aspect range the disco ball itself scales across (see
+// `sceneScaleFactor`, `BALL_RADIUS_MIN`/`BALL_RADIUS_MAX`). The disco ball's
 // camera is fixed (no FOV/distance changes), so the ball's on-screen size is
 // a constant angular projection — but a perspective camera's horizontal FOV
 // widens as the canvas gets narrower/taller, so the ball's share of that
 // width grows on a tall mobile viewport and shrinks on a wide desktop one.
-// That's a discrete jump tied to aspect ratio, not a smooth function of
-// width alone, so it's expressed as two tuned ratios rather than one formula.
+// Blending continuously between these two tuned ratios with the same
+// aspect-driven factor that scales the ball (and, via `DiscoWallGlow`, its
+// wall glow) keeps the arc's radius tracking the ball's apparent size at
+// every aspect ratio, instead of snapping at one hardcoded breakpoint.
 const MOBILE_RADIUS_RATIO = 0.35;
 const DESKTOP_RADIUS_RATIO = 0.13;
 
@@ -19,23 +24,21 @@ const DESKTOP_RADIUS_RATIO = 0.13;
  * rotates between portrait and landscape.
  */
 export function useDiscoBallTextRadius(containerRef: RefObject<HTMLElement | null>): number {
-  const [radius, setRadius] = useState(0);
+  const [width, setWidth] = useState(0);
+  const aspect = useViewportAspect();
 
   useEffect(() => {
     const element = containerRef.current;
     if (!element) return;
 
-    const updateRadius = () => {
-      const isMobile = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT_PX - 1}px)`).matches;
-      const ratio = isMobile ? MOBILE_RADIUS_RATIO : DESKTOP_RADIUS_RATIO;
-      setRadius(element.clientWidth * ratio);
-    };
+    const updateWidth = () => setWidth(element.clientWidth);
 
-    updateRadius();
-    const observer = new ResizeObserver(updateRadius);
+    updateWidth();
+    const observer = new ResizeObserver(updateWidth);
     observer.observe(element);
     return () => observer.disconnect();
   }, [containerRef]);
 
-  return radius;
+  const ratio = lerp(MOBILE_RADIUS_RATIO, DESKTOP_RADIUS_RATIO, sceneScaleFactor(aspect));
+  return width * ratio;
 }
