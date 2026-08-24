@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "rea
 import { CanvasTexture, Color, Vector2, type Mesh, Texture } from "three";
 import { DiscoWallGlow } from "@/components/canvas/DiscoWallGlow";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { usePerformanceMonitor } from "@/hooks/usePerformanceMonitor";
 import { useSceneOrbitDrag } from "@/hooks/useSceneOrbitDrag";
@@ -201,7 +202,9 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, radius, r
 function CameraPositioner() {
   // Drag anywhere on the canvas to orbit the camera around the ball, clamped
   // to ±10° and springing back to rest on release — see useSceneOrbitDrag.
-  useSceneOrbitDrag();
+  // Disabled on mobile, where the same gesture is needed for page scroll.
+  const isMobile = useIsMobile();
+  useSceneOrbitDrag({ enabled: !isMobile });
 
   return null;
 }

@@ -16,6 +16,8 @@ interface UseSceneOrbitDragOptions {
   springBackRate?: number;
   /** Milliseconds to hold the released tilt before easing back to rest. */
   springBackDelay?: number;
+  /** Set false to skip attaching the drag listeners entirely — the camera still holds its resting pose. */
+  enabled?: boolean;
 }
 
 /**
@@ -38,6 +40,7 @@ export function useSceneOrbitDrag({
   sensitivity = 0.004,
   springBackRate = 0.08,
   springBackDelay = 400,
+  enabled = true,
 }: UseSceneOrbitDragOptions = {}) {
   const { camera, gl } = useThree();
   const orbitState = useRef({ yaw: baseYaw, pitch: basePitch, radius });
@@ -47,6 +50,8 @@ export function useSceneOrbitDrag({
   const releasedAt = useRef<number | null>(null);
 
   useEffect(() => {
+    if (!enabled) return;
+
     const canvas = gl.domElement;
     canvas.classList.add("scene-orbit-draggable");
 
@@ -95,7 +100,7 @@ export function useSceneOrbitDrag({
       window.removeEventListener("pointerup", endDrag);
       window.removeEventListener("pointercancel", endDrag);
     };
-  }, [gl, baseYaw, basePitch, sensitivity]);
+  }, [gl, baseYaw, basePitch, sensitivity, enabled]);
 
   useFrame(() => {
     const state = orbitState.current;
