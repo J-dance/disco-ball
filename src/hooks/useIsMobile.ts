@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { MOBILE_BREAKPOINT_PX } from "@/lib/breakpoints";
 
-const MOBILE_QUERY = `(max-width: ${MOBILE_BREAKPOINT_PX}px)`;
+export const MOBILE_QUERY = `(max-width: ${MOBILE_BREAKPOINT_PX}px)`;
 
 /**
  * Tracks whether the viewport is at or below the mobile breakpoint.
