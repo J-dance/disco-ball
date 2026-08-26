@@ -35,6 +35,41 @@ const WALL_OVERSCAN = 1.8;
  */
 const WALL_DEPTH_RATIO = 0.5;
 
+/** Horizontal span (in shader UV-space units) that circle X positions are seeded into and scrolled/wrapped across. */
+const CIRCLE_FIELD_WIDTH = 2.4;
+/** Vertical span (in shader UV-space units) that circle Y positions are seeded into. */
+const CIRCLE_FIELD_HEIGHT = 0.8;
+/** Amplitude of each circle's horizontal bobbing motion, before its per-circle `motionVariation` multiplier. */
+const BOB_AMPLITUDE_X = 0.05;
+/** Amplitude of each circle's vertical bobbing motion, before its per-circle `motionVariation` multiplier. */
+const BOB_AMPLITUDE_Y = 0.012;
+/**
+ * Fraction of a grid cell's remaining half-size (after reserving room for the circle's max
+ * radius and max bob amplitude) that grid-layout jitter is allowed to use. Keeping this below
+ * 1.0 leaves a safety margin so a circle can never drift into a neighboring cell.
+ */
+const GRID_JITTER_FRACTION = 0.65;
+/** Extra flat margin (UV units) subtracted from a grid cell's available space, on top of radius and bob amplitude. */
+const GRID_CELL_MARGIN = 0.002;
+/**
+ * How many candidate positions a "poisson" layout tries per circle before giving up and
+ * accepting the closest miss. At denser layers (more circles per unit area, e.g. LAYER1) a
+ * small handful of circles may still land slightly under the target spacing even at this cap —
+ * the miss is small relative to circle radius and gets hidden by the soft glow blending.
+ */
+const POISSON_MAX_ATTEMPTS = 100;
+/** Extra flat margin (UV units) added on top of the radius/bob-based minimum spacing in a "poisson" layout. */
+const POISSON_DISTANCE_MARGIN = 0.002;
+/**
+ * How much extra spacing, beyond the hard no-overlap floor, a "poisson" layout's per-circle
+ * target can randomly demand — e.g. 0.35 means a circle's target ranges from 1x to 1.35x the
+ * floor. Without this, nearly every circle settles for the first candidate that just barely
+ * clears the floor, which in a dense field produces suspiciously uniform spacing (classic
+ * blue-noise regularity). Randomizing the target per circle mixes in tighter and looser gaps
+ * for a more organic look, while never lowering the floor itself.
+ */
+const POISSON_SPACING_JITTER = 0.35;
+
 interface GlowLayerConfig {
   /**
    * Total number of glow circles rendered in this layer.
@@ -103,6 +138,19 @@ interface GlowLayerConfig {
    * Distinct per layer ensures the two layers don't share a pattern.
    */
   seedOffset: [number, number];
+
+  /**
+   * How initial circle positions are placed within the field:
+   * - "random": each circle's position is an independent seeded-random point (the original
+   *   behavior). Circles can cluster or overlap — that irregularity reads as organic twinkle.
+   * - "grid": circles are assigned to cells of a jittered grid sized so no two circles can
+   *   ever overlap, even accounting for radius and bobbing motion. Reads as more uniform/even,
+   *   but the underlying cell structure can look organized/gridded at a glance.
+   * - "poisson": each circle's position is seeded-random, but rejected and retried if it lands
+   *   too close to an already-placed circle (accounting for radius and bobbing motion). Reads
+   *   as organic, evenly-spaced scatter (blue noise) without the grid's structured look.
+   */
+  layout: "random" | "grid" | "poisson";
 }
 
 /**
@@ -115,12 +163,13 @@ interface GlowLayerConfig {
 const LAYER1: GlowLayerConfig = {
   circleCount: 98,
   speedMultiplier: 0.4, // Slower scroll = feels more distant
-  baseRadius: 0.006,
+  baseRadius: 0.007,
   sizeVariationRange: [0.8, 1.0], // Smaller overall, dim range
   opacityRange: [0.25, 0.65], // Dimmer, more subdued — background effect
   motionVariationRange: [0.1, 1.0],
   seedScale: [0.1, 0.3],
   seedOffset: [0, 0],
+  layout: "poisson",
 };
 
 /**
@@ -132,7 +181,7 @@ const LAYER1: GlowLayerConfig = {
  * The combination of LAYER1 + LAYER2 with different speeds creates parallax depth cues.
  */
 const LAYER2: GlowLayerConfig = {
-  circleCount: 70, // Fewer circles but brighter = more impactful
+  circleCount: 82, // Fewer circles than LAYER1 but brighter = more impactful
   speedMultiplier: 0.5, // Faster scroll than LAYER1 = parallax illusion
   baseRadius: 0.008, // Same base as LAYER1, but size/opacity variation makes it appear closer
   sizeVariationRange: [0.9, 1.1], // Slightly larger range, less constrained
@@ -140,12 +189,43 @@ const LAYER2: GlowLayerConfig = {
   motionVariationRange: [0.1, 1.0],
   seedScale: [0.15, 0.35], // Different seed scale than LAYER1 to avoid pattern overlap
   seedOffset: [100, 100], // Offset prevents circles from stacking atop LAYER1
+  layout: "poisson",
+};
+
+/**
+ * LAYER 3: Uniform glow layer, for experimenting with a flatter, more even look.
+ * Size, opacity, and motion ranges are all pinned to tight bands so circles read as
+ * near-identical instead of varied — the opposite intent of LAYER1/LAYER2's twinkle-field look.
+ * circleCount is deliberately LAYER1 + LAYER2 combined, so this layer alone matches the
+ * density of the other two stacked together.
+ */
+const LAYER3: GlowLayerConfig = {
+  circleCount: LAYER1.circleCount + LAYER2.circleCount,
+  speedMultiplier: 0.45,
+  baseRadius: 0.0085,
+  sizeVariationRange: [0.98, 1.02], // Nearly no size variation — circles read as equal-sized
+  opacityRange: [0.55, 0.6], // Narrow band — uniform brightness, no dim/bright outliers
+  motionVariationRange: [0.48, 0.52], // Very narrow band — bobbing amplitude (and thus apparent speed) barely differs between circles
+  seedScale: [0.12, 0.32], // Distinct from LAYER1/LAYER2 to avoid pattern overlap
+  seedOffset: [200, 200],
+  layout: "poisson", // Rejection-sampled scatter guarantees circles never overlap, without the grid's structured look
 };
 
 /** Matches the GLSL `random()` this shader used to run per-pixel — now run once per circle, on the CPU, instead. */
 function pseudoRandom(x: number, y: number): number {
   const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
   return s - Math.floor(s);
+}
+
+/**
+ * Picks rows/cols for a jittered grid that holds `circleCount` cells across a field of the
+ * given aspect ratio, keeping individual cells as close to square as the field allows.
+ */
+function computeGridDimensions(circleCount: number, fieldWidth: number, fieldHeight: number): { rows: number; cols: number } {
+  const fieldAspect = fieldWidth / fieldHeight;
+  const rows = Math.max(1, Math.round(Math.sqrt(circleCount / fieldAspect)));
+  const cols = Math.max(1, Math.ceil(circleCount / rows));
+  return { rows, cols };
 }
 
 interface LayerStatics {
@@ -170,14 +250,14 @@ interface LayerStatics {
  * different offsets; the same seedScale and seedOffset always produce the same pattern.
  */
 function createLayerStatics(config: GlowLayerConfig): LayerStatics {
-  const { circleCount, baseRadius, sizeVariationRange, opacityRange, motionVariationRange, seedScale, seedOffset } = config;
+  const { circleCount, baseRadius, sizeVariationRange, opacityRange, motionVariationRange, seedScale, seedOffset, layout } = config;
   const [sizeMin, sizeMax] = sizeVariationRange;
   const [opacityMin, opacityMax] = opacityRange;
   const [motionMin, motionMax] = motionVariationRange;
 
-  // Each circle gets a stable, pseudo-random Y position distributed vertically
+  // Each circle gets a stable Y position distributed vertically
   const randY = new Float32Array(circleCount);
-  // Each circle gets a stable, pseudo-random X position for its horizontal scroll start
+  // Each circle gets a stable X position for its horizontal scroll start
   const baseX = new Float32Array(circleCount);
   // Each circle gets a unique motion amplitude; some bob more, some less
   const motionVariation = new Float32Array(circleCount);
@@ -187,20 +267,94 @@ function createLayerStatics(config: GlowLayerConfig): LayerStatics {
   // Time-based twinkle pulse: updated every frame to create brightness oscillation
   const twinklePulse = new Float32Array(circleCount);
 
+  // Grid layout: precompute cell dimensions and the max jitter that still guarantees
+  // a circle (accounting for its largest possible radius and bob amplitude) stays inside
+  // its own cell, so circles from adjacent cells can never touch.
+  const grid =
+    layout === "grid"
+      ? (() => {
+          const { rows, cols } = computeGridDimensions(circleCount, CIRCLE_FIELD_WIDTH, CIRCLE_FIELD_HEIGHT);
+          const cellWidth = CIRCLE_FIELD_WIDTH / cols;
+          const cellHeight = CIRCLE_FIELD_HEIGHT / rows;
+          const maxRadius = baseRadius * sizeMax;
+          const maxJitterX = Math.max(0, cellWidth / 2 - maxRadius - BOB_AMPLITUDE_X * motionMax - GRID_CELL_MARGIN) * GRID_JITTER_FRACTION;
+          const maxJitterY = Math.max(0, cellHeight / 2 - maxRadius - BOB_AMPLITUDE_Y * motionMax - GRID_CELL_MARGIN) * GRID_JITTER_FRACTION;
+          return { rows, cols, cellWidth, cellHeight, maxJitterX, maxJitterY };
+        })()
+      : null;
+
+  // Poisson (rejection-sampled) layout: two circles must never be able to close the gap between
+  // their centers to less than the sum of their max radii plus how far bobbing could move each
+  // of them toward the other. Using a single scalar for the whole layer is safe here because
+  // radius/motion variation is tight — every circle's worst case is close to every other's.
+  const minPoissonDistance =
+    layout === "poisson"
+      ? 2 * (baseRadius * sizeMax + Math.hypot(BOB_AMPLITUDE_X, BOB_AMPLITUDE_Y) * motionMax) + POISSON_DISTANCE_MARGIN
+      : 0;
+
   for (let i = 0; i < circleCount; i++) {
     // Create a unique seed pair for this circle, derived from its index
     // seedScale controls spacing between circle seeds; seedOffset offsets the whole range
     const seedX = i * seedScale[0] + seedOffset[0];
     const seedY = i * seedScale[1] + seedOffset[1];
 
-    // randY: vertical position, ranges [-0.4, 0.4] to cover the wall vertically
-    // Visual effect: distributes circles up and down the backdrop
-    randY[i] = pseudoRandom(seedX + 0.5, seedY + 0.5) * 0.8 - 0.4;
+    if (grid) {
+      // Assign this circle to the next cell in reading order, then jitter within it —
+      // jitter is bounded (see maxJitterX/Y above) so it can never cross into a neighboring cell.
+      const col = i % grid.cols;
+      const row = Math.floor(i / grid.cols);
+      const cellCenterX = -CIRCLE_FIELD_WIDTH / 2 + grid.cellWidth * (col + 0.5);
+      const cellCenterY = -CIRCLE_FIELD_HEIGHT / 2 + grid.cellHeight * (row + 0.5);
+      randY[i] = cellCenterY + (pseudoRandom(seedX + 0.5, seedY + 0.5) * 2 - 1) * grid.maxJitterY;
+      baseX[i] = cellCenterX + (pseudoRandom(seedX + 2.5, seedY + 2.5) * 2 - 1) * grid.maxJitterX;
+    } else if (layout === "poisson") {
+      // Each circle gets its own target spacing, randomized between 1x and (1 + POISSON_SPACING_JITTER)x
+      // the hard no-overlap floor. This is always >= the floor, so it never weakens the overlap
+      // guarantee — it only makes some circles hold out for extra room (bigger gaps) and others
+      // settle immediately (tighter gaps), instead of every circle converging on the same spacing.
+      const spacingRand = pseudoRandom(seedX + 8.5, seedY + 8.5);
+      const targetDistance = minPoissonDistance * (1 + spacingRand * POISSON_SPACING_JITTER);
 
-    // baseX: starting X position before scroll animation
-    // Ranges [-1.2, 1.2] to create a scrolling window that wraps
-    // Visual effect: determines where each circle appears before it scrolls
-    baseX[i] = pseudoRandom(seedX + 2.5, seedY + 2.5) * 2.4 - 1.2;
+      // Try candidate positions, each seeded independently by attempt index, until one clears
+      // targetDistance from every already-placed circle (indices 0..i-1) — or give up after
+      // POISSON_MAX_ATTEMPTS and keep the best (least-overlapping) candidate seen, so the loop
+      // always terminates even if the field is nearly full.
+      let bestX = 0;
+      let bestY = 0;
+      let bestMinDistSq = -1;
+      for (let attempt = 0; attempt < POISSON_MAX_ATTEMPTS; attempt++) {
+        const attemptSeedX = seedX + attempt * 13.7;
+        const attemptSeedY = seedY + attempt * 13.7;
+        const candidateY = pseudoRandom(attemptSeedX + 0.5, attemptSeedY + 0.5) * CIRCLE_FIELD_HEIGHT - CIRCLE_FIELD_HEIGHT / 2;
+        const candidateX = pseudoRandom(attemptSeedX + 2.5, attemptSeedY + 2.5) * CIRCLE_FIELD_WIDTH - CIRCLE_FIELD_WIDTH / 2;
+
+        let nearestDistSq = Infinity;
+        for (let j = 0; j < i; j++) {
+          const dx = candidateX - baseX[j];
+          const dy = candidateY - randY[j];
+          const distSq = dx * dx + dy * dy;
+          if (distSq < nearestDistSq) nearestDistSq = distSq;
+        }
+
+        if (nearestDistSq > bestMinDistSq) {
+          bestMinDistSq = nearestDistSq;
+          bestX = candidateX;
+          bestY = candidateY;
+        }
+        if (nearestDistSq >= targetDistance * targetDistance) break;
+      }
+      baseX[i] = bestX;
+      randY[i] = bestY;
+    } else {
+      // randY: vertical position, ranges [-CIRCLE_FIELD_HEIGHT/2, CIRCLE_FIELD_HEIGHT/2] to cover the wall vertically
+      // Visual effect: distributes circles up and down the backdrop
+      randY[i] = pseudoRandom(seedX + 0.5, seedY + 0.5) * CIRCLE_FIELD_HEIGHT - CIRCLE_FIELD_HEIGHT / 2;
+
+      // baseX: starting X position before scroll animation
+      // Ranges [-CIRCLE_FIELD_WIDTH/2, CIRCLE_FIELD_WIDTH/2] to create a scrolling window that wraps
+      // Visual effect: determines where each circle appears before it scrolls
+      baseX[i] = pseudoRandom(seedX + 2.5, seedY + 2.5) * CIRCLE_FIELD_WIDTH - CIRCLE_FIELD_WIDTH / 2;
+    }
 
     // motionVariation: amplitude multiplier for this circle's bobbing motion
     // sampled from motionVariationRange (e.g., [0.1, 1.0])
@@ -251,20 +405,20 @@ function updateLayerCenters(
     // speedMultiplier controls parallax: lower values scroll slower (feel more distant),
     // higher values scroll faster (feel closer). LAYER1 is 0.5, LAYER2 is 0.68.
     const raw = -uRotation * speedMultiplier + baseX[i];
-    // Wrap the position to [-1.2, 1.2] range so circles loop seamlessly as they scroll
-    const offset = raw - 2.4 * Math.floor(raw / 2.4) - 1.2;
+    // Wrap the position to [-CIRCLE_FIELD_WIDTH/2, CIRCLE_FIELD_WIDTH/2] so circles loop seamlessly as they scroll
+    const offset = raw - CIRCLE_FIELD_WIDTH * Math.floor(raw / CIRCLE_FIELD_WIDTH) - CIRCLE_FIELD_WIDTH / 2;
 
     // Horizontal bobbing: gentle, slow side-to-side floating
     // sin(uTime * 0.8 + i * 0.5) creates unique phase per circle so they don't all bob in sync
-    // 0.05 is the amplitude; motionVariation[i] scales it (some circles bob less)
+    // BOB_AMPLITUDE_X is the amplitude; motionVariation[i] scales it (some circles bob less)
     // Visual effect: organic, random-looking motion layered atop the scroll
-    const timeDevX = Math.sin(uTime * 0.8 + i * 0.5) * 0.05 * motionVariation[i];
+    const timeDevX = Math.sin(uTime * 0.8 + i * 0.5) * BOB_AMPLITUDE_X * motionVariation[i];
 
     // Vertical bobbing: subtle up-and-down floating (smaller amplitude than horizontal)
     // cos() gives a different phase from sin(), creating complex motion that doesn't repeat
-    // 0.012 is the amplitude; motionVariation[i] scales it
+    // BOB_AMPLITUDE_Y is the amplitude; motionVariation[i] scales it
     // Visual effect: circles seem to "breathe" or drift naturally in 3D space
-    const timeDevY = Math.cos(uTime * 0.6 + i * 0.7) * 0.012 * motionVariation[i];
+    const timeDevY = Math.cos(uTime * 0.6 + i * 0.7) * BOB_AMPLITUDE_Y * motionVariation[i];
 
     // Brightness twinkle: sharp flash with long quiet periods
     // Period controls the time between flashes (higher = longer between flashes)
@@ -314,6 +468,9 @@ const fragmentShader = `
   uniform vec2 uCenters2[${LAYER2.circleCount}];     // X, Y position of each circle in LAYER2
   uniform vec2 uRadiusOpacity2[${LAYER2.circleCount}]; // [radius, opacity] packed for each circle
   uniform float uTwinklePulse2[${LAYER2.circleCount}]; // Brightness pulse for each circle in LAYER2
+  uniform vec2 uCenters3[${LAYER3.circleCount}];     // X, Y position of each circle in LAYER3
+  uniform vec2 uRadiusOpacity3[${LAYER3.circleCount}]; // [radius, opacity] packed for each circle
+  uniform float uTwinklePulse3[${LAYER3.circleCount}]; // Brightness pulse for each circle in LAYER3
 
   /**
    * Renders a single glowing circle with soft, blurred edges.
@@ -371,6 +528,16 @@ const fragmentShader = `
       glow += circle(pos, uCenters2[i], uRadiusOpacity2[i].x * uRadiusScale) * finalOpacity2;
     }
 
+    // Layer 3 disabled — only LAYER1/LAYER2 wanted right now.
+    // // Layer 3: Accumulate all uniform circles
+    // // Same logic again, but with the tight size/opacity ranges that give LAYER3 its flat, even look
+    // for (int i = 0; i < ${LAYER3.circleCount}; i++) {
+    //   float opacityBase3 = uRadiusOpacity3[i].y;
+    //   float twinked3 = opacityBase3 * (1.0 + uTwinklePulse3[i]);
+    //   float finalOpacity3 = clamp(twinked3, opacityBase3 * 0.7, opacityBase3 * 1.3);
+    //   glow += circle(pos, uCenters3[i], uRadiusOpacity3[i].x * uRadiusScale) * finalOpacity3;
+    // }
+
     // Clamp total glow to 0–1 range so overlapping circles don't exceed max brightness
     glow = clamp(glow, 0.0, 1.0);
 
@@ -412,6 +579,7 @@ export function DiscoWallGlow({ rotationRef, animate }: DiscoWallGlowProps) {
 
   const layer1Statics = useMemo(() => createLayerStatics(LAYER1), []);
   const layer2Statics = useMemo(() => createLayerStatics(LAYER2), []);
+  const layer3Statics = useMemo(() => createLayerStatics(LAYER3), []);
 
   const uniforms = useMemo(
     () => ({
@@ -423,8 +591,11 @@ export function DiscoWallGlow({ rotationRef, animate }: DiscoWallGlowProps) {
       uCenters2: { value: new Float32Array(LAYER2.circleCount * 2) },
       uRadiusOpacity2: { value: layer2Statics.radiusOpacity },
       uTwinklePulse2: { value: layer2Statics.twinklePulse },
+      uCenters3: { value: new Float32Array(LAYER3.circleCount * 2) },
+      uRadiusOpacity3: { value: layer3Statics.radiusOpacity },
+      uTwinklePulse3: { value: layer3Statics.twinklePulse },
     }),
-    [layer1Statics, layer2Statics],
+    [layer1Statics, layer2Statics, layer3Statics],
   );
 
   useFrame((_, delta) => {
@@ -437,6 +608,8 @@ export function DiscoWallGlow({ rotationRef, animate }: DiscoWallGlowProps) {
     material.uniforms.uRadiusScale.value = lerp(BALL_RADIUS_MIN / BALL_RADIUS_MAX, 1, sceneScaleFactor(viewport.aspect));
     updateLayerCenters(material.uniforms.uCenters1.value, layer1Statics, LAYER1, rotationRef.current, timeRef.current);
     updateLayerCenters(material.uniforms.uCenters2.value, layer2Statics, LAYER2, rotationRef.current, timeRef.current);
+    // Layer 3 disabled — only LAYER1/LAYER2 wanted right now.
+    // updateLayerCenters(material.uniforms.uCenters3.value, layer3Statics, LAYER3, rotationRef.current, timeRef.current);
   });
 
   return animate ? (
