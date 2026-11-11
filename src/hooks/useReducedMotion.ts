@@ -1,13 +1,34 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {
+  MOTION_PAUSED_EVENT,
+  REDUCED_MOTION_QUERY,
+  readMotionPaused,
+} from "@/lib/motionPreference";
 
-// Exported so one-off reduced-motion checks outside a component (e.g. a
-// click handler that can't call the hook) can use the same query string.
-export const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+export { REDUCED_MOTION_QUERY };
+
+/** Tracks the on-page "Pause animations" choice (see `MotionToggle`). */
+export function useMotionPaused(): boolean {
+  // Always `false` on the server and the first client render, for the same
+  // hydration reason as `useReducedMotion` below.
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setPaused(readMotionPaused());
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    sync();
+    window.addEventListener(MOTION_PAUSED_EVENT, sync);
+    return () => window.removeEventListener(MOTION_PAUSED_EVENT, sync);
+  }, []);
+
+  return paused;
+}
 
 /**
- * Tracks the user's OS-level "reduce motion" setting.
+ * Tracks the user's OS-level "reduce motion" setting, plus the on-page
+ * "Pause animations" control — either one turns motion off.
  *
  * Used to gate every 3D animation. The CSS rule in `globals.css` covers
  * CSS-driven motion, but `useFrame` loops run outside CSS entirely and have to
@@ -24,7 +45,8 @@ export function useReducedMotion(): boolean {
   // The real value is applied a moment later, in the effect below, once
   // we're safely past hydration — one frame of motion before it's gated
   // off is an acceptable trade for not corrupting the initial render.
-  const [reduced, setReduced] = useState(false);
+  const [systemReduced, setSystemReduced] = useState(false);
+  const paused = useMotionPaused();
 
   useEffect(() => {
     const query = window.matchMedia(REDUCED_MOTION_QUERY);
@@ -34,11 +56,11 @@ export function useReducedMotion(): boolean {
     // `matchMedia` isn't available then). The `change` listener below covers
     // every update after this.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setReduced(query.matches);
-    const handleChange = (event: MediaQueryListEvent) => setReduced(event.matches);
+    setSystemReduced(query.matches);
+    const handleChange = (event: MediaQueryListEvent) => setSystemReduced(event.matches);
     query.addEventListener("change", handleChange);
     return () => query.removeEventListener("change", handleChange);
   }, []);
 
-  return reduced;
+  return systemReduced || paused;
 }

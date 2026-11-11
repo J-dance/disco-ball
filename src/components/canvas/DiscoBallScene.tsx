@@ -404,6 +404,7 @@ export function DiscoBallScene({
   return (
     <div className="h-full w-full" style={{ display: 'contents' }}>
       <SceneCanvas
+        aria-hidden="true"
         style={{ width: '100vw', height: '100vh', display: 'block' }}
         camera={{ position: [0, 0, 6], fov: 42 }}
         frameloop={reducedMotion ? "demand" : "always"}
@@ -434,39 +435,42 @@ export function DiscoBallScene({
       {/* Light on/off toggle — mirrors the Logo button's fixed position, size,
           and rounded-border treatment on the opposite corner so both read as
           one consistent set of chrome around the scene. Hidden when scrolling starts. */}
-      {!hasScrolled && (
-        <button
-          onClick={() => setIsOn(!isOn)}
-          aria-label={isOn ? "Turn scene lights off" : "Turn scene lights on"}
-          aria-pressed={isOn}
-          className="neon-flicker-hover fixed right-4 top-4 z-50 flex h-9 w-9 items-center justify-center rounded-lg border transition-all duration-300 hover:shadow-lg sm:right-6 sm:top-6 sm:h-10 sm:w-10"
+      {/* Kept mounted but `inert`/hidden once scrolling starts, rather than
+          unmounted, so a focused toggle never vanishes from under the user. */}
+      <button
+        onClick={() => setIsOn(!isOn)}
+        aria-label="Scene lights"
+        aria-pressed={isOn}
+        inert={hasScrolled}
+        className="neon-flicker-hover fixed right-4 top-4 z-50 flex h-9 w-9 items-center justify-center rounded-lg border transition-all duration-300 hover:shadow-lg sm:right-6 sm:top-6 sm:h-10 sm:w-10"
+        style={{
+          borderColor: PALETTE.neonGold,
+          boxShadow: `0 0 10px ${PALETTE.neonGold}, inset 0 0 6px ${PALETTE.neonGold}30, 0 0 20px ${PALETTE.neonGold}40`,
+          visibility: hasScrolled ? "hidden" : "visible",
+        }}
+      >
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          className="h-4 w-4 sm:h-[18px] sm:w-[18px]"
           style={{
-            borderColor: PALETTE.neonGold,
-            boxShadow: `0 0 10px ${PALETTE.neonGold}, inset 0 0 6px ${PALETTE.neonGold}30, 0 0 20px ${PALETTE.neonGold}40`,
+            color: isOn ? PALETTE.neonGold : `${PALETTE.neonGold}50`,
+            filter: isOn ? `drop-shadow(0 0 6px ${PALETTE.neonGold})` : "none",
+            transition: "color 300ms, filter 300ms",
           }}
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            className="h-4 w-4 sm:h-[18px] sm:w-[18px]"
-            style={{
-              color: isOn ? PALETTE.neonGold : `${PALETTE.neonGold}50`,
-              filter: isOn ? `drop-shadow(0 0 6px ${PALETTE.neonGold})` : "none",
-              transition: "color 300ms, filter 300ms",
-            }}
-          >
-            <path
-              d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.53.4.85 1.02.85 1.68V16a.5.5 0 0 0 .5.5h4.5a.5.5 0 0 0 .5-.5v-.52c0-.66.32-1.28.85-1.68A6 6 0 0 0 12 3Z"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              fill={isOn ? "currentColor" : "none"}
-              fillOpacity={isOn ? 0.18 : 0}
-            />
-          </svg>
-        </button>
-      )}
+          <path
+            d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.53.4.85 1.02.85 1.68V16a.5.5 0 0 0 .5.5h4.5a.5.5 0 0 0 .5-.5v-.52c0-.66.32-1.28.85-1.68A6 6 0 0 0 12 3Z"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill={isOn ? "currentColor" : "none"}
+            fillOpacity={isOn ? 0.18 : 0}
+          />
+        </svg>
+      </button>
     </div>
   );
 }
