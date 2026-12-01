@@ -84,7 +84,7 @@ export function MusicPlayer() {
 
   return (
     <>
-      <audio ref={audioRef} src={TRACK_SRC} loop preload="auto" />
+      <audio ref={audioRef} src={TRACK_SRC} loop preload="metadata" />
       {/* Sits just left of the scene-lights toggle (top right) and copies its
           size, border and glow so the two read as one set of chrome. */}
       <button

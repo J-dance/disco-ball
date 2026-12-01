@@ -4,10 +4,145 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Disco Ball</title>
+    <meta name="theme-color" content="#111015" />
+    <meta name="color-scheme" content="dark" />
+
+    <title>3D Disco Ball in WebGL – React Three Fiber &amp; Three.js Demo</title>
+    <meta
+      name="description"
+      content="Interactive 3D mirror ball in WebGL: procedural mirror tiles, a light spot cast from every tile, star glints. Open-source React Three Fiber and Three.js demo."
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="author" content="J-dance" />
+    <!-- Lines containing the site-URL token are dropped at build time when SITE_URL is unset (see vite.config.ts). -->
+    <link rel="canonical" href="%SITE_URL%/" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Disco Ball" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:title" content="3D Disco Ball in WebGL – React Three Fiber &amp; Three.js Demo" />
+    <meta
+      property="og:description"
+      content="A mirror ball that turns on a chain in a warm lounge. Every tile throws its own spot of light round the room. Drag to orbit, then kill the lights."
+    />
+    <meta property="og:url" content="%SITE_URL%/" />
+    <meta property="og:image" content="%SITE_URL%/og-image.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="A mirrored disco ball hanging in a dark, warmly lit lounge, throwing spots of light across the walls."
+    />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="3D Disco Ball in WebGL – React Three Fiber &amp; Three.js Demo" />
+    <meta
+      name="twitter:description"
+      content="Interactive 3D mirror ball with procedural tiles, real reflected light spots and star glints. Open source."
+    />
+    <meta name="twitter:image" content="%SITE_URL%/og-image.jpg" />
+    <meta
+      name="twitter:image:alt"
+      content="A mirrored disco ball hanging in a dark, warmly lit lounge, throwing spots of light across the walls."
+    />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Disco Ball",
+        "alternateName": "Interactive 3D Disco Ball",
+        "url": "%SITE_URL%/",
+        "image": "%SITE_URL%/og-image.jpg",
+        "description": "An interactive 3D mirror ball for the browser, built with React Three Fiber and Three.js. Drag to orbit, scroll to zoom, and toggle the lights.",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Any modern web browser with WebGL",
+        "browserRequirements": "Requires JavaScript and WebGL",
+        "isAccessibleForFree": true,
+        "inLanguage": "en",
+        "license": "https://opensource.org/licenses/MIT",
+        "author": { "@type": "Person", "name": "J-dance", "url": "https://github.com/J-dance" }
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "disco-ball",
+        "description": "Interactive procedural disco ball built with React Three Fiber, Three.js and TypeScript.",
+        "codeRepository": "https://github.com/J-dance/disco-ball",
+        "programmingLanguage": "TypeScript",
+        "runtimePlatform": "Web browser (WebGL)",
+        "license": "https://opensource.org/licenses/MIT",
+        "author": { "@type": "Person", "name": "J-dance", "url": "https://github.com/J-dance" }
+      }
+    </script>
+
+    <!-- Defined here, not in Tailwind, so the crawlable copy below never flashes before the stylesheet loads. -->
+    <style>
+      .seo-copy {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+
+    <!-- Server-delivered description of the page, for crawlers and link previews that don't run JavaScript, and for
+         screen readers. The scene itself is drawn on a canvas, so without this the page has no text. -->
+    <article class="seo-copy" aria-label="About this disco ball">
+      <h1>Interactive 3D Disco Ball in WebGL</h1>
+      <p>
+        A mirror ball for the browser, built with React Three Fiber and Three.js. It turns slowly on a chain under a
+        warm pin spot in a low-lit lounge, sparkles where its tiles catch the light, and every tile throws its own spot
+        of light around the room. Drag to orbit the camera round it, scroll or pinch to zoom, and use the lightbulb
+        button to turn the lights off. The music button plays a 1970s orchestral track.
+      </p>
+
+      <h2>How the disco ball is made</h2>
+      <ul>
+        <li>
+          <strong>Mirror tiles without the geometry:</strong> the ball is a single smooth sphere. About 2,200 tiles are
+          painted onto it as procedural colour, normal and roughness maps with the Canvas API, so every tile catches
+          light differently without thousands of meshes.
+        </li>
+        <li>
+          <strong>Light spots cast from the real tiles:</strong> each frame every tile is rotated to the ball's pose,
+          each pin spot is reflected off it, and the ray is followed to the wall, floor or ceiling it hits. All of the
+          spots are drawn in one instanced draw call.
+        </li>
+        <li>
+          <strong>Star glints:</strong> four-point stars appear on the tiles that flash a pin spot straight at the
+          camera, worked out from each tile's tilt.
+        </li>
+        <li>
+          <strong>A procedural environment instead of an HDRI:</strong> the ball reflects a warm lounge built from
+          glowing panels, so the room matches what the ball shows.
+        </li>
+        <li>
+          <strong>Accessible and light on devices:</strong> with prefers-reduced-motion set the ball holds still and the
+          frame loop stops, and the lights toggle is a real button.
+        </li>
+      </ul>
+
+      <h2>Built with</h2>
+      <p>
+        React 19, TypeScript, React Three Fiber, drei, Three.js, postprocessing, Vite and Tailwind CSS 4. The project is
+        open source under the MIT licence.
+      </p>
+      <p><a href="https://github.com/J-dance/disco-ball">View the source code on GitHub</a></p>
+    </article>
+
+    <noscript>This interactive 3D scene needs JavaScript and a WebGL-capable browser.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
