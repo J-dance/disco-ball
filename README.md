@@ -1,116 +1,54 @@
 # Disco Ball
 
-An interactive 3D disco ball built with React Three Fiber and Three.js: a
-procedurally tiled mirror ball with a glowing wall behind it, switchable
-lights and drag-to-orbit. It was the hero of the first version of my
-portfolio and was moved out of that repo with its git history.
+An interactive 3D mirror ball for the browser, built with React Three Fiber and
+Three.js. It spins under a studio light, throws scattered glints onto the wall
+behind it, and hangs from a thin nylon wire. Drag to swing the camera around it,
+or hit the lightbulb in the corner to kill the lights.
 
-## Tech Stack
+It started as the hero of my portfolio and now lives here as a standalone
+piece, git history included.
 
-- **Vite + React 19 + TypeScript 5**
-- **React Three Fiber** and **drei** for canvas integration and HDRI environments
-- **Three.js** for 3D graphics and procedural texture generation
-- **Tailwind CSS 4** for the little UI there is
+## What you can do
 
-## Getting Started
+- **Drag** anywhere to orbit the camera. It is clamped to a small arc and
+  springs back when you let go. (Off on mobile, so the page can still scroll.)
+- **Toggle the lights** with the lightbulb button. The ball stops, the wall
+  glow fades and the scene swaps to a dark HDRI.
+- **Resize the window.** The ball and its glow scale continuously with the
+  viewport.
+
+## How it's made
+
+- **Mirror tiles without the geometry.** The ball is a single smooth sphere.
+  The tiles are painted onto it as procedural colour, normal and roughness
+  maps using the Canvas API, so every tile catches light differently without
+  thousands of meshes. Rings near the poles hold fewer tiles, so they stay
+  roughly square all the way round.
+- **Real reflections.** The ball is fully metallic, so almost everything you
+  see is reflected light from an HDRI environment and a few point lights
+  placed to show up as glints.
+- **A wall full of light.** The spots on the wall are scattered with
+  Poisson-disk and jittered-grid layouts and twinkle with short, sharp
+  flashes.
+- **Fast.** It runs at a steady 60 fps (7–9 ms frames) with only four draw
+  calls and about 9 MB of GPU memory.
+- **Accessible.** With `prefers-reduced-motion` set, everything holds still and
+  the frame loop stops. The light toggle is a real button with
+  `aria-pressed`.
+
+## Built with
+
+Vite, React 19, TypeScript, React Three Fiber, drei, Three.js and Tailwind CSS 4.
+
+## Run it locally
 
 ```bash
 npm install
 npm run dev
 ```
 
-```bash
-npm run build
-npm run preview
-```
-
-## Architecture
-
-### Procedural tiles
-
-The ball uses **procedural 2D textures** (Canvas API) rather than per-tile 3D geometry:
-
-- **Why:** real 3D tiles visibly skew when tilted (silhouette distortion). The procedural approach gives per-tile sparkle variation without the geometry cost.
-- **How:** `createFacetMaps()` paints three textures (colour, normal map, roughness map). The sphere mesh stays perfectly smooth; the tile look comes from the textures.
-- **Deterministic:** a seeded `pseudoRandom` means the same parameters always produce the same look.
-
-### Band scaling
-
-Rings near the poles have fewer tiles than the equator: each band's tile count scales by `sin(θ)` to match the sphere's narrowing, so tiles stay roughly square everywhere.
-
-### Presets
-
-Visual parameters live in `src/data/discoBallPresets.json`, so the look can be tuned without touching component code.
-
-### Drag
-
-`useSceneOrbitDrag` orbits the camera; the older `useDragRotate` rotates a group directly. Both mutate Three.js objects instead of React state, because drag fires many events per second and re-renders would stall the frame loop.
-
-## GPU memory
-
-Canvas textures created with `new CanvasTexture()` hold GPU memory that the garbage collector can't reclaim. Always call `.dispose()` when done:
-
-```typescript
-useEffect(() => {
-  return () => {
-    facetMaps.map?.dispose();
-    facetMaps.normalMap?.dispose();
-    facetMaps.roughnessMap?.dispose();
-  };
-}, [facetMaps]);
-```
-
-## Performance
-
-### Development-only metrics
-
-In development, `usePerformanceMonitor` tracks real-time metrics. Read them in the DevTools console:
-
-```javascript
-window.performanceMetrics
-// { fps, avgFrameTime, minFrameTime, maxFrameTime, drawCalls,
-//   textureCount, geometryCount, heapSizeMB, timestamp }
-```
-
-They update every 500 ms and only run in development (`import.meta.env.DEV`).
-
-### Baseline (measured on the portfolio)
-
-| Metric | Value | Notes |
-|--------|-------|-------|
-| **Frame time** | 7–9 ms | Consistent 60 fps |
-| **GPU memory** | ~9 MB | Textures + geometries |
-| **JS heap** | 23–27 MB | Initial + runtime |
-| **Draw calls** | 4 | Ball + wall + lights |
-| **Textures** | 7 | Procedural + environment |
-
-### Optimisations done
-
-| Optimisation | Savings | Visual impact |
-|---|---|---|
-| Suspense boundary (lazy canvas) | 20–30% initial load | None |
-| Reduced point lights (4→1) | 20–30% shader work | Subtle dimming |
-| Texture resolution (1024→512) | 4× GPU memory | Imperceptible |
-| Deferred HDRI loading | 20–30 ms first paint | None (async) |
-| Wall glow circles (−30%) | 30% shader work | None (still dense) |
-
-### Ideas
-
-- Texture generation is CPU-bound on first render; memoise or pre-bake it if that becomes a problem.
-- Texture streaming and WebP textures for mobile.
-- Level of detail for distant views.
-
-## Accessibility
-
-- `prefers-reduced-motion` stops the ball, the wall glow and the frame loop (`useReducedMotion`).
-- The canvas is `aria-hidden`; the lights toggle is a real button with an accessible name and `aria-pressed`.
-
-## Resources
-
-- [React Three Fiber docs](https://docs.pmnd.rs/react-three-fiber/)
-- [Three.js docs](https://threejs.org/docs/)
-- [drei docs](https://drei.docs.pmnd.rs/)
+The look is tuned in `src/data/discoBallPresets.json`.
 
 ## License
 
-MIT
+[MIT](LICENSE)
