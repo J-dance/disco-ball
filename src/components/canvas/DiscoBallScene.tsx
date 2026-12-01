@@ -5,9 +5,9 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { CanvasTexture, Color, Vector2, type Mesh, Texture } from "three";
 import { ReflectedSpots } from "@/components/canvas/ReflectedSpots";
+import { RoomWalls } from "@/components/canvas/RoomWalls";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
 import { SceneEffects } from "@/components/canvas/SceneEffects";
-import { useIsMobile } from "@/hooks/useIsMobile";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { usePerformanceMonitor } from "@/hooks/usePerformanceMonitor";
 import { useSceneOrbitDrag } from "@/hooks/useSceneOrbitDrag";
@@ -20,17 +20,22 @@ import {
   KEY_LIGHT_COLOR,
   KEY_LIGHT_POSITION,
   RING_COUNT,
+  ROOM,
   TILE_GAP_RATIO,
   pseudoRandom,
   ringTileCount,
 } from "@/lib/discoBall";
 import { lerp, sceneScaleFactor } from "@/lib/responsiveScale";
 import { PALETTE } from "@/lib/theme";
-const STRING_LENGTH = 2.2;
 /** Matches `body` in index.css, so the canvas edge never shows against the page. */
 const PAGE_BACKGROUND = "#111015";
 /** Key spotlight strength, in candela (lights are physically scaled, falling off with distance²). */
 const KEY_LIGHT_INTENSITY = 40;
+/**
+ * How strongly the tiles mirror the HDRI with the lights on. This sets how
+ * much the ball sparkles: higher gives more tiles hot enough to bloom.
+ */
+const BALL_ENV_INTENSITY = 2.3;
 
 // The facet maps wrap a sphere: u spans 360° of longitude and v only 180° of
 // latitude, so a 2:1 canvas keeps tiles square in texels. 2048 wide leaves
@@ -163,7 +168,7 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, radius, r
     groupRef.current.rotation.y = rotationRef.current;
 
     // Reduce shine when OFF by lowering envMapIntensity
-    const targetIntensity = isOn ? 2.8 : 0.3;
+    const targetIntensity = isOn ? BALL_ENV_INTENSITY : 0.3;
     const current = materialRef.current.envMapIntensity;
     materialRef.current.envMapIntensity += (targetIntensity - current) * 0.1;
   });
@@ -181,7 +186,7 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, radius, r
           roughnessMap={facetMaps.roughnessMap}
           normalMap={facetMaps.normalMap}
           normalScale={new Vector2(1.8, 1.8)}
-          envMapIntensity={2.8}
+          envMapIntensity={BALL_ENV_INTENSITY}
         />
       </mesh>
     </group>
@@ -189,11 +194,10 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, radius, r
 }
 
 function CameraPositioner() {
-  // Drag anywhere on the canvas to orbit the camera around the ball, clamped
-  // to ±10° and springing back to rest on release — see useSceneOrbitDrag.
-  // Disabled on mobile, where the same gesture is needed for page scroll.
-  const isMobile = useIsMobile();
-  useSceneOrbitDrag({ enabled: !isMobile });
+  // Drag anywhere on the canvas to orbit the camera around the ball and look
+  // round the whole room — see useSceneOrbitDrag. The page never scrolls, so
+  // touch gets the same drag as the mouse.
+  useSceneOrbitDrag();
 
   return null;
 }
@@ -269,15 +273,17 @@ function HangingString({ isOn, ballRadius }: HangingStringProps) {
     ferruleRef.current.color.lerp(targetFerruleColor, 0.1);
   });
 
-  // Sit the cylinder's midpoint half its length above the ball's crown so its
-  // bottom end meets the surface. The -0.3 mirrors the ball's Y offset.
-  const topY = ballRadius - 0.3 + STRING_LENGTH / 2;
+  // The wire runs from just inside the ball's crown (so no gap shows at the
+  // join) up to the ceiling, which the camera can now orbit low enough to see.
+  const bottomY = ballRadius - 0.3;
+  const stringLength = ROOM.ceiling - bottomY;
+  const topY = bottomY + stringLength / 2;
 
   return (
     <group ref={groupRef} position={[0, topY, 0]}>
       {/* Thin nylon wire - glossy and reflective */}
       <mesh>
-        <cylinderGeometry args={[0.0025, 0.0025, STRING_LENGTH, 16]} />
+        <cylinderGeometry args={[0.0025, 0.0025, stringLength, 16]} />
         <meshStandardMaterial
           ref={wireRef}
           color="#f5f5f5"
@@ -289,8 +295,8 @@ function HangingString({ isOn, ballRadius }: HangingStringProps) {
         />
       </mesh>
 
-      {/* Metal ferrule connection point at top where string meets ball */}
-      <mesh position={[0, STRING_LENGTH / 2 + 0.015, 0]}>
+      {/* Metal ferrule where the wire meets its ceiling mount */}
+      <mesh position={[0, stringLength / 2 - 0.015, 0]}>
         <cylinderGeometry args={[0.015, 0.014, 0.03, 24]} />
         <meshStandardMaterial
           ref={ferruleRef}
@@ -414,6 +420,7 @@ export function DiscoBallScene({
         <PerformanceMonitor />
         <CameraPositioner />
         <Lights isOn={isOn} />
+        <RoomWalls />
         <ReflectedSpots rotationRef={rotationRef} ballRadius={ballRadius} isOn={isOn} />
         <HangingString isOn={isOn} ballRadius={ballRadius} />
         <DiscoBall

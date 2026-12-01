@@ -8,6 +8,8 @@ body {
 
 /* Orbit cursors set by useSceneOrbitDrag on the canvas. */
 .scene-orbit-draggable {
+  /* Touch drags orbit the camera instead of panning or zooming the page. */
+  touch-action: none;
   cursor: url("/cursors/open-palm.png") 14 14, grab;
 }
 

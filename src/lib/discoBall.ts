@@ -77,6 +77,28 @@ export function ringTileCount(ringIndex: number): number {
 }
 
 // ---------------------------------------------------------------------------
+// Room
+// ---------------------------------------------------------------------------
+
+/**
+ * The room around the ball, as an axis-aligned box in scene units. The ball
+ * hangs at the origin; the camera orbits it at a radius of 6, so every wall
+ * stays a little beyond it. Nothing draws the walls themselves: they're
+ * implied by where the reflected spots fall and how they stretch across them.
+ *
+ * `back` is the wall behind the ball from the camera's resting spot at
+ * z = -6, and `front` the one behind the camera. The hanging wire runs up to
+ * `ceiling`.
+ */
+export const ROOM = {
+  halfWidth: 7.5,
+  floor: -3.6,
+  ceiling: 4.4,
+  back: 8,
+  front: -9,
+};
+
+// ---------------------------------------------------------------------------
 // Key light: the one spotlight aimed at the ball. Its reflections off each
 // tile are the spots on the walls, and it also lights the ball's own glints,
 // so both share this position.

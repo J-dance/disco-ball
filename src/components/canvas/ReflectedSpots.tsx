@@ -17,28 +17,11 @@ import {
   KEY_LIGHT_COLOR,
   KEY_LIGHT_POSITION,
   RING_COUNT,
+  ROOM,
   TILE_GAP_RATIO,
   pseudoRandom,
   ringTileCount,
 } from "@/lib/discoBall";
-
-/**
- * The room the spots land on, as an axis-aligned box around the ball (which
- * hangs at the origin). Nothing draws the walls themselves — they're implied
- * by where the spots fall and how they stretch as they cross them.
- *
- * The camera rests at z = -6 looking toward +z, so `back` is the wall behind
- * the ball and the one mostly in view. The floor and ceiling sit just close
- * enough to show at the bottom and top of the frame, so spots visibly slide
- * across them in perspective; `front` is behind the camera and never seen.
- */
-const ROOM = {
-  halfWidth: 7.5,
-  floor: -3.6,
-  ceiling: 4.4,
-  back: 8,
-  front: -9,
-};
 
 /**
  * Random per-tile tilt, in radians, applied on top of each tile's ideal
@@ -339,7 +322,6 @@ export function ReflectedSpots({ rotationRef, ballRadius, isOn }: ReflectedSpots
       // (0 = x, 1 = y, 2 = z); the ray's own component on it is how squarely it hits.
       let t = Infinity;
       let axis = 2;
-      let isFront = false;
       if (rx !== 0) {
         const tx = ((rx > 0 ? ROOM.halfWidth : -ROOM.halfWidth) - px) / rx;
         if (tx < t) { t = tx; axis = 0; }
@@ -350,10 +332,9 @@ export function ReflectedSpots({ rotationRef, ballRadius, isOn }: ReflectedSpots
       }
       if (rz !== 0) {
         const tz = ((rz > 0 ? ROOM.back : ROOM.front) - pz) / rz;
-        if (tz < t) { t = tz; axis = 2; isFront = rz < 0; }
+        if (tz < t) { t = tz; axis = 2; }
       }
-      // The front wall is behind the camera: nothing there is ever seen.
-      if (isFront || !Number.isFinite(t)) {
+      if (!Number.isFinite(t)) {
         outIntensity[i] = 0;
         continue;
       }
