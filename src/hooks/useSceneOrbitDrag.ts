@@ -11,8 +11,8 @@ import { useFrame, useThree } from "@react-three/fiber";
  */
 export const MAX_ORBIT_PITCH = 0.49;
 
-/** Closest the camera zooms to the ball's centre: near enough to see single tiles. */
-export const MIN_ORBIT_RADIUS = 2;
+/** Closest the camera zooms to the ball's centre: close, but still with the whole ball in view. */
+export const MIN_ORBIT_RADIUS = 3.5;
 /** Furthest it zooms out, keeping it clear of the room's walls (the nearest is 7.5 away). */
 export const MAX_ORBIT_RADIUS = 6.5;
 
@@ -21,6 +21,33 @@ export const MAX_ORBIT_RADIUS = 6.5;
  * the camera, so page chrome (the "drag to look around" hint) can respond.
  */
 export const ORBIT_INTERACTION_EVENT = "disco-ball:orbit-interaction";
+
+/** Seconds of no touching before the camera resumes its own slow orbit. */
+const AUTO_RESUME_DELAY_MS = 2500;
+/** Seconds (time constant) for the drift to fade in after a pause, so it never lurches into motion. */
+const AUTO_FADE_IN_SECONDS = 2.5;
+/** Seconds (time constant) for it to hand control back the instant someone touches the scene. */
+const AUTO_FADE_OUT_SECONDS = 0.25;
+/** Seconds (time constant) for the tilt to chase its wandering path: the lag is what makes it feel soft. */
+const AUTO_PITCH_FOLLOW_SECONDS = 1.2;
+/**
+ * Resting orbit speed, radians per second. Negative is leftward — the same
+ * sweep as dragging right to left across the screen. ~0.1 is one full turn a minute.
+ */
+const AUTO_YAW_SPEED = -0.1;
+
+/**
+ * The speed multiplier and tilt (radians) of the drifting camera at time `t`
+ * seconds. Each is a few sine waves of unrelated periods laid on top of one
+ * another, so the pattern never visibly repeats and the camera seems to wander
+ * rather than loop. The speed never reaches zero (so it never stalls or
+ * reverses) and the tilt stays well inside ±MAX_ORBIT_PITCH.
+ */
+function autoDrift(t: number) {
+  const speed = 1 + 0.4 * Math.sin(t * 0.37 + 1.3) + 0.18 * Math.sin(t * 0.83 + 4.1);
+  const pitch = 0.05 + 0.2 * Math.sin(t * 0.21) + 0.1 * Math.sin(t * 0.47 + 2.2) + 0.03 * Math.sin(t * 1.13 + 0.6);
+  return { speed, pitch };
+}
 
 /** Below this angular speed (radians per frame) a coasting orbit stops. */
 const MIN_COAST_SPEED = 1e-4;
@@ -41,6 +68,12 @@ interface UseSceneOrbitDragOptions {
    * flick coasts to a stop. 0 stops it dead on release.
    */
   coastDamping?: number;
+  /**
+   * Let the camera drift on its own — slowly round the ball, bobbing gently up
+   * and down — while nobody is dragging or zooming. It hands over the moment
+   * someone does, and eases back in after a pause. Turn off for reduced motion.
+   */
+  autoOrbit?: boolean;
   /** Set false to skip attaching the drag listeners entirely — the camera still holds its resting pose. */
   enabled?: boolean;
 }
@@ -67,6 +100,7 @@ export function useSceneOrbitDrag({
   radius = 6,
   sensitivity = 0.005,
   coastDamping = 0.92,
+  autoOrbit = false,
   enabled = true,
 }: UseSceneOrbitDragOptions = {}) {
   const { camera, gl, invalidate } = useThree();
@@ -76,6 +110,14 @@ export function useSceneOrbitDrag({
   const lastPointer = useRef({ x: 0, y: 0, time: 0 });
   /** Orbit speed, in radians per millisecond, carried into the coast after release. */
   const velocity = useRef({ yaw: 0, pitch: 0 });
+  /** How many pointers are down on the canvas right now. */
+  const pointersDown = useRef(0);
+  /** When the scene was last touched, for `performance.now()`. */
+  const lastTouched = useRef(performance.now());
+  /** 0 while someone is steering, easing to 1 as the camera drifts on its own. */
+  const autoWeight = useRef(0);
+  /** The drift's own clock, so it carries on smoothly through pauses. */
+  const autoTime = useRef(0);
 
   useEffect(() => {
     if (!enabled) return;
@@ -108,6 +150,8 @@ export function useSceneOrbitDrag({
 
     const onPointerDown = (event: PointerEvent) => {
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      pointersDown.current = pointers.size;
+      lastTouched.current = performance.now();
       announced = false;
       if (pointers.size === 1) {
         startSingleDrag(event.clientX, event.clientY, event.timeStamp);
@@ -124,6 +168,7 @@ export function useSceneOrbitDrag({
       if (!pointer) return;
       pointer.x = event.clientX;
       pointer.y = event.clientY;
+      lastTouched.current = performance.now();
 
       if (pinch && pointers.size >= 2) {
         targetRadius.current = clamp(
@@ -158,6 +203,8 @@ export function useSceneOrbitDrag({
 
     const onPointerUp = (event: PointerEvent) => {
       if (!pointers.delete(event.pointerId)) return;
+      pointersDown.current = pointers.size;
+      lastTouched.current = performance.now();
 
       if (pointers.size === 1 && pinch) {
         // One finger lifted from a pinch: carry on dragging with the other,
@@ -182,6 +229,7 @@ export function useSceneOrbitDrag({
     const onWheel = (event: WheelEvent) => {
       // Also stops a trackpad pinch from zooming the whole page.
       event.preventDefault();
+      lastTouched.current = performance.now();
       // Line- and page-based wheels report far smaller numbers than pixel ones.
       const pixels = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 400 : event.deltaY;
       const rate = event.ctrlKey ? TRACKPAD_PINCH_ZOOM_RATE : WHEEL_ZOOM_RATE;
@@ -227,6 +275,27 @@ export function useSceneOrbitDrag({
       } else {
         v.yaw = 0;
         v.pitch = 0;
+      }
+    }
+
+    if (autoOrbit) {
+      const v = velocity.current;
+      const coasting = Math.abs(v.yaw) > 1e-6 || Math.abs(v.pitch) > 1e-6;
+      const idle = pointersDown.current === 0 && !coasting && performance.now() - lastTouched.current > AUTO_RESUME_DELAY_MS;
+      const fade = idle ? AUTO_FADE_IN_SECONDS : AUTO_FADE_OUT_SECONDS;
+      autoWeight.current += ((idle ? 1 : 0) - autoWeight.current) * (1 - Math.exp(-delta / fade));
+
+      if (autoWeight.current > 1e-3) {
+        // A tab coming back from the background reports a huge delta: don't let it leap.
+        const dt = Math.min(delta, 0.1);
+        autoTime.current += dt;
+        const drift = autoDrift(autoTime.current);
+        const weight = autoWeight.current;
+        state.yaw += AUTO_YAW_SPEED * drift.speed * weight * dt;
+        // Chase the wandering tilt from wherever the camera is, so a pitch the
+        // user left behind eases into the path rather than snapping to it.
+        state.pitch += (drift.pitch - state.pitch) * weight * (1 - Math.exp(-dt / AUTO_PITCH_FOLLOW_SECONDS));
+        invalidate();
       }
     }
 

@@ -378,11 +378,12 @@ function CeilingMotor() {
   );
 }
 
-function CameraPositioner() {
+function CameraPositioner({ autoOrbit }: { autoOrbit: boolean }) {
   // Drag anywhere on the canvas to orbit the camera around the ball and look
   // round the whole room — see useSceneOrbitDrag. The page never scrolls, so
-  // touch gets the same drag as the mouse.
-  useSceneOrbitDrag();
+  // touch gets the same drag as the mouse. Left alone, the camera drifts
+  // round the ball by itself.
+  useSceneOrbitDrag({ autoOrbit });
 
   return null;
 }
@@ -495,7 +496,7 @@ export function DiscoBallScene({
             nearly everything visible is a reflection. These lights exist to be
             reflected as glints; the club environment supplies the broader colour wash. */}
         <PerformanceMonitor />
-        <CameraPositioner />
+        <CameraPositioner autoOrbit={!reducedMotion} />
         <Lights isOn={isOn} />
         <RoomWalls />
         <CeilingMotor />
