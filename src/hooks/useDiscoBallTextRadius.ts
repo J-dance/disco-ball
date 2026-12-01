@@ -12,8 +12,8 @@ import { lerp, sceneScaleFactor } from "@/lib/responsiveScale";
 // widens as the canvas gets narrower/taller, so the ball's share of that
 // width grows on a tall mobile viewport and shrinks on a wide desktop one.
 // Blending continuously between these two tuned ratios with the same
-// aspect-driven factor that scales the ball (and, via `DiscoWallGlow`, its
-// wall glow) keeps the arc's radius tracking the ball's apparent size at
+// aspect-driven factor that scales the ball (and, through its tile size, the
+// spots it reflects) keeps the arc's radius tracking the ball's apparent size at
 // every aspect ratio, instead of snapping at one hardcoded breakpoint.
 const MOBILE_RADIUS_RATIO = 0.35;
 const DESKTOP_RADIUS_RATIO = 0.13;

@@ -4,7 +4,7 @@ import { Environment, useEnvironment } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { CanvasTexture, Color, Vector2, type Mesh, Texture } from "three";
-import { DiscoWallGlow } from "@/components/canvas/DiscoWallGlow";
+import { ReflectedSpots } from "@/components/canvas/ReflectedSpots";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
 import { SceneEffects } from "@/components/canvas/SceneEffects";
 import { useIsMobile } from "@/hooks/useIsMobile";
@@ -12,47 +12,29 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { usePerformanceMonitor } from "@/hooks/usePerformanceMonitor";
 import { useSceneOrbitDrag } from "@/hooks/useSceneOrbitDrag";
 import { useViewportAspect } from "@/hooks/useViewportAspect";
-import { BALL_RADIUS_MAX, BALL_RADIUS_MIN, DISCO_BALL_PRESETS, DISCO_BALL_ROTATION_SPEED } from "@/lib/discoBall";
+import {
+  BALL_RADIUS_MAX,
+  BALL_RADIUS_MIN,
+  DISCO_BALL_PRESETS,
+  DISCO_BALL_ROTATION_SPEED,
+  KEY_LIGHT_COLOR,
+  KEY_LIGHT_POSITION,
+  RING_COUNT,
+  TILE_GAP_RATIO,
+  pseudoRandom,
+  ringTileCount,
+} from "@/lib/discoBall";
 import { lerp, sceneScaleFactor } from "@/lib/responsiveScale";
 import { PALETTE } from "@/lib/theme";
 const STRING_LENGTH = 2.2;
 /** Matches `body` in index.css, so the canvas edge never shows against the page. */
 const PAGE_BACKGROUND = "#111015";
+/** Key spotlight strength, in candela (lights are physically scaled, falling off with distance²). */
+const KEY_LIGHT_INTENSITY = 40;
 
-/** Horizontal tile bands from pole to pole. */
-const RING_COUNT = 26;
-/** Tiles in the widest band. Bands nearer the poles get proportionally fewer. */
-const EQUATOR_TILE_COUNT = 54;
-/** Floor so the tiny bands capping each pole don't collapse to a sliver. */
-const MIN_TILES_PER_RING = 6;
-/** Grout width, as a fraction of each tile's own size. */
-const TILE_GAP_RATIO = 0.12;
 const TEXTURE_SIZE = 512;
 
 const DEFAULT_PRESET = DISCO_BALL_PRESETS[0];
-
-/**
- * Deterministic stand-in for `Math.random`. The facet maps are built during
- * render, where a true RNG would be an impure call — and would also reshuffle
- * every tile on each regeneration. Same inputs always yield the same value.
- */
-function pseudoRandom(x: number, y: number): number {
-  const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
-  return s - Math.floor(s);
-}
-
-/**
- * Tiles in a given band, scaled by that band's circumference.
- *
- * A sphere's bands shrink toward the poles (circumference ∝ sin θ), so a fixed
- * tile count per band would stretch tiles wide at the equator and squash them
- * at the poles. Scaling the count by sin θ keeps every tile roughly square —
- * the same way a real disco ball is built.
- */
-function ringTileCount(ringIndex: number): number {
-  const theta = (ringIndex + 0.5) * (Math.PI / RING_COUNT);
-  return Math.max(MIN_TILES_PER_RING, Math.round(EQUATOR_TILE_COUNT * Math.sin(theta)));
-}
 
 /**
  * Paints the three textures that fake the mirrored surface onto a plain sphere.
@@ -146,7 +128,7 @@ interface DiscoBallProps {
   rotationSpeed: number;
   isOn: boolean;
   radius: number;
-  /** Shared with DiscoWallGlow so the wall's reflected pattern never drifts out of sync with the ball. */
+  /** Shared with ReflectedSpots so the spots on the walls never drift out of sync with the ball. */
   rotationRef: MutableRefObject<number>;
 }
 
@@ -338,9 +320,10 @@ function Lights({ isOn }: LightsProps) {
   const ambientRef = useRef<any>(null);
   const directionalRef = useRef<any>(null);
   const pointRef = useRef<any>(null);
+  const keyRef = useRef<any>(null);
 
   useFrame(() => {
-    if (!ambientRef.current || !directionalRef.current || !pointRef.current) return;
+    if (!ambientRef.current || !directionalRef.current || !pointRef.current || !keyRef.current) return;
 
     // Smoothly tween intensity based on switch state
     const targetIntensity = isOn ? 1.0 : 0.01;
@@ -353,6 +336,7 @@ function Lights({ isOn }: LightsProps) {
     ambientRef.current.intensity += (targetAmbient - currentAmbient) * 0.1;
     directionalRef.current.intensity += (targetIntensity - currentDirectional) * 0.1;
     pointRef.current.intensity += ((isOn ? 1.2 : 0.01) - currentPoint) * 0.1;
+    keyRef.current.intensity += ((isOn ? KEY_LIGHT_INTENSITY : 0) - keyRef.current.intensity) * 0.1;
   });
 
   return (
@@ -360,6 +344,18 @@ function Lights({ isOn }: LightsProps) {
       <ambientLight ref={ambientRef} intensity={0.3} />
       <directionalLight ref={directionalRef} position={[3, 4, 4]} intensity={1.0} />
       <pointLight ref={pointRef} position={[-3.5, 1.5, 2.5]} intensity={1.2} color="#bcd4ff" />
+      {/* The pin spot aimed at the ball. Its reflections are the spots on
+          the walls (ReflectedSpots); here it lights the matching glints on
+          the ball itself. Its target defaults to the origin, where the ball hangs. */}
+      <spotLight
+        ref={keyRef}
+        position={KEY_LIGHT_POSITION}
+        color={KEY_LIGHT_COLOR}
+        intensity={KEY_LIGHT_INTENSITY}
+        angle={0.22}
+        penumbra={0.5}
+        decay={2}
+      />
     </>
   );
 }
@@ -380,7 +376,6 @@ export function DiscoBallScene({
   const rotationRef = useRef(0);
   const [loadHdri, setLoadHdri] = useState(false);
   const [internalIsOn, setInternalIsOn] = useState(true);
-  const [showAnimation, setShowAnimation] = useState(true);
 
   const isOn = externalIsLightOn !== undefined ? externalIsLightOn : internalIsOn;
   const setIsOn = externalIsLightOn !== undefined ? (onLightChange || (() => {})) : setInternalIsOn;
@@ -397,17 +392,6 @@ export function DiscoBallScene({
     const timer = setTimeout(() => setLoadHdri(true), 100);
     return () => clearTimeout(timer);
   }, []);
-
-  useEffect(() => {
-    if (isOn) {
-      // Delay animation start by 100ms when turning ON
-      const timer = setTimeout(() => setShowAnimation(true), 100);
-      return () => clearTimeout(timer);
-    } else {
-      // Animation stops immediately when turning OFF
-      setShowAnimation(false);
-    }
-  }, [isOn]);
 
 
   return (
@@ -426,7 +410,7 @@ export function DiscoBallScene({
         <PerformanceMonitor />
         <CameraPositioner />
         <Lights isOn={isOn} />
-        <DiscoWallGlow rotationRef={rotationRef} animate={!reducedMotion && showAnimation} />
+        <ReflectedSpots rotationRef={rotationRef} ballRadius={ballRadius} isOn={isOn} />
         <HangingString isOn={isOn} ballRadius={ballRadius} />
         <DiscoBall
           animate={!reducedMotion && isOn}
