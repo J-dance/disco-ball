@@ -32,7 +32,11 @@ const PAGE_BACKGROUND = "#111015";
 /** Key spotlight strength, in candela (lights are physically scaled, falling off with distance²). */
 const KEY_LIGHT_INTENSITY = 40;
 
-const TEXTURE_SIZE = 512;
+// The facet maps wrap a sphere: u spans 360° of longitude and v only 180° of
+// latitude, so a 2:1 canvas keeps tiles square in texels. 2048 wide leaves
+// each equator tile ~24 px, enough for crisp grout at the higher tile count.
+const TEXTURE_WIDTH = 2048;
+const TEXTURE_HEIGHT = 1024;
 
 const DEFAULT_PRESET = DISCO_BALL_PRESETS[0];
 
@@ -55,8 +59,8 @@ function createFacetMaps(maxTilt: number) {
   const canvasNormal = document.createElement("canvas");
   const canvasRoughness = document.createElement("canvas");
   [canvasColor, canvasNormal, canvasRoughness].forEach((c) => {
-    c.width = TEXTURE_SIZE;
-    c.height = TEXTURE_SIZE;
+    c.width = TEXTURE_WIDTH;
+    c.height = TEXTURE_HEIGHT;
   });
   const ctxColor = canvasColor.getContext("2d");
   const ctxNormal = canvasNormal.getContext("2d");
@@ -68,19 +72,19 @@ function createFacetMaps(maxTilt: number) {
   // Fill the grout between tiles first; tiles are then painted on top.
   // #8080ff is the neutral normal (pointing straight out of the surface).
   ctxColor.fillStyle = "#3a3a3d";
-  ctxColor.fillRect(0, 0, TEXTURE_SIZE, TEXTURE_SIZE);
+  ctxColor.fillRect(0, 0, TEXTURE_WIDTH, TEXTURE_HEIGHT);
   ctxNormal.fillStyle = "#8080ff";
-  ctxNormal.fillRect(0, 0, TEXTURE_SIZE, TEXTURE_SIZE);
+  ctxNormal.fillRect(0, 0, TEXTURE_WIDTH, TEXTURE_HEIGHT);
   ctxRoughness.fillStyle = "#c8c8c8";
-  ctxRoughness.fillRect(0, 0, TEXTURE_SIZE, TEXTURE_SIZE);
+  ctxRoughness.fillRect(0, 0, TEXTURE_WIDTH, TEXTURE_HEIGHT);
 
-  const rowHeight = TEXTURE_SIZE / RING_COUNT;
+  const rowHeight = TEXTURE_HEIGHT / RING_COUNT;
 
   for (let ring = 0; ring < RING_COUNT; ring++) {
     // Each band spans the full texture width, so fewer tiles means wider ones —
     // which is exactly what counteracts the sphere narrowing toward the poles.
     const count = ringTileCount(ring);
-    const colWidth = TEXTURE_SIZE / count;
+    const colWidth = TEXTURE_WIDTH / count;
     const rowY = ring * rowHeight;
     const gapY = rowHeight * TILE_GAP_RATIO;
     const gapX = colWidth * TILE_GAP_RATIO;

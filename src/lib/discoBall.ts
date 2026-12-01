@@ -45,9 +45,9 @@ export const BALL_RADIUS_MIN = 0.6;
 // ---------------------------------------------------------------------------
 
 /** Horizontal tile bands from pole to pole. Band 0 sits at the top pole. */
-export const RING_COUNT = 26;
+export const RING_COUNT = 40;
 /** Tiles in the widest band. Bands nearer the poles get proportionally fewer. */
-export const EQUATOR_TILE_COUNT = 54;
+export const EQUATOR_TILE_COUNT = 84;
 /** Floor so the tiny bands capping each pole don't collapse to a sliver. */
 export const MIN_TILES_PER_RING = 6;
 /** Grout width, as a fraction of each tile's own size. */
@@ -83,12 +83,18 @@ export function ringTileCount(ringIndex: number): number {
 // ---------------------------------------------------------------------------
 
 /**
- * World position of the key light. The camera rests at (0, 0, -6) looking
- * toward +z, so this sits above and to the right of the camera's view
- * (screen-right is world -x), on the camera's side of the ball — its
- * reflections then spray back onto the walls the camera can see.
+ * World position of the key light: high above the ball and a little toward the
+ * camera, the way a club hangs a pin spot over the ball and aims it down.
+ *
+ * With the light near the ball's vertical spin axis, spinning the ball just
+ * carries each reflected ray around that axis, so the spots drift sideways
+ * across the walls. A light far off that axis puts the pivot points of the
+ * pattern (the reflection of the top pole tile, and the grazing reflections
+ * at the ball's terminator) in view, and the spots swirl around them instead.
+ * The small offset toward the camera (which sits at z = -6) keeps the ball's
+ * glints on the side the camera sees.
  */
-export const KEY_LIGHT_POSITION: [number, number, number] = [-2.6, 3.4, -4.2];
+export const KEY_LIGHT_POSITION: [number, number, number] = [-0.8, 6, -1.2];
 
 /** Slightly warm white, like a halogen pin spot. */
 export const KEY_LIGHT_COLOR = "#fff1de";
