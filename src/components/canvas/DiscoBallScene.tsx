@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "rea
 import { CanvasTexture, Color, Vector2, type Mesh, Texture } from "three";
 import { DiscoWallGlow } from "@/components/canvas/DiscoWallGlow";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
+import { SceneEffects } from "@/components/canvas/SceneEffects";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { usePerformanceMonitor } from "@/hooks/usePerformanceMonitor";
@@ -15,6 +16,8 @@ import { BALL_RADIUS_MAX, BALL_RADIUS_MIN, DISCO_BALL_PRESETS, DISCO_BALL_ROTATI
 import { lerp, sceneScaleFactor } from "@/lib/responsiveScale";
 import { PALETTE } from "@/lib/theme";
 const STRING_LENGTH = 2.2;
+/** Matches `body` in index.css, so the canvas edge never shows against the page. */
+const PAGE_BACKGROUND = "#111015";
 
 /** Horizontal tile bands from pole to pole. */
 const RING_COUNT = 26;
@@ -249,6 +252,12 @@ interface HangingStringProps {
   ballRadius: number;
 }
 
+// Allocated once rather than per frame — they're only ever read as lerp targets.
+const WIRE_COLOR_ON = new Color(0xf5f5f5);
+const WIRE_COLOR_OFF = new Color(0x2a2a2a);
+const FERRULE_COLOR_ON = new Color(0xd4af37);
+const FERRULE_COLOR_OFF = new Color(0x4a4a3a);
+
 function HangingString({ isOn, ballRadius }: HangingStringProps) {
   const groupRef = useRef<any>(null);
   const wireRef = useRef<any>(null);
@@ -265,8 +274,8 @@ function HangingString({ isOn, ballRadius }: HangingStringProps) {
     if (!wireRef.current || !ferruleRef.current) return;
 
     // Darken wire when OFF
-    const targetWireColor = isOn ? new Color(0xf5f5f5) : new Color(0x2a2a2a);
-    const targetFerruleColor = isOn ? new Color(0xd4af37) : new Color(0x4a4a3a);
+    const targetWireColor = isOn ? WIRE_COLOR_ON : WIRE_COLOR_OFF;
+    const targetFerruleColor = isOn ? FERRULE_COLOR_ON : FERRULE_COLOR_OFF;
     const targetEmissive = isOn ? 0.3 : 0.05;
 
     wireRef.current.color.lerp(targetWireColor, 0.1);
@@ -343,7 +352,7 @@ function Lights({ isOn }: LightsProps) {
     // Tween over ~300ms for smooth fade
     ambientRef.current.intensity += (targetAmbient - currentAmbient) * 0.1;
     directionalRef.current.intensity += (targetIntensity - currentDirectional) * 0.1;
-    pointRef.current.intensity += (isOn ? 1.2 : 0.01 - currentPoint) * 0.1;
+    pointRef.current.intensity += ((isOn ? 1.2 : 0.01) - currentPoint) * 0.1;
   });
 
   return (
@@ -430,6 +439,10 @@ export function DiscoBallScene({
         />
         {/* HDRI swapping with pre-loaded files for instant transitions */}
         {loadHdri && <Environment files={isOn ? hdriPath : '/hdris/dark2.hdr'} />}
+        {/* Bloom can't glow over a transparent canvas — its halo has no alpha
+            to land on — so the scene paints the page's backdrop colour itself. */}
+        <color attach="background" args={[PAGE_BACKGROUND]} />
+        <SceneEffects />
       </SceneCanvas>
 
       {/* Light on/off toggle — mirrors the Logo button's fixed position, size,

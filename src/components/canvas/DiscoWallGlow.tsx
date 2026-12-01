@@ -442,6 +442,12 @@ function updateLayerCenters(
   }
 }
 
+/**
+ * Peak brightness of a wall spot, in linear light. Above 1.0 pushes the spot
+ * cores into bloom's range (see SceneEffects); 1.0 leaves them un-bloomed.
+ */
+const SPOT_INTENSITY = 1.4;
+
 const vertexShader = `
   varying vec2 vUv;
   void main() {
@@ -544,7 +550,15 @@ const fragmentShader = `
     // Output: white light modulated by glow intensity
     // gl_FragColor = (1, 1, 1) * glow for color, with glow as alpha (transparency)
     // Creates the effect of bright sparkles (high glow) fading to transparent (low glow)
-    gl_FragColor = vec4(vec3(1.0) * glow, glow);
+    //
+    // The post-processing composer treats this output as linear light and
+    // gamma-encodes it at the very end. The glow values were tuned as
+    // on-screen brightness, so decode them to linear first — otherwise the
+    // soft edges get brightened and every spot reads as a fat, blurry blob.
+    // SPOT_INTENSITY then lifts the spot cores just past white, so bloom
+    // gives them a faint halo the way a real reflected beam has.
+    float light = pow(glow, 2.2) * ${SPOT_INTENSITY.toFixed(2)};
+    gl_FragColor = vec4(vec3(light), glow);
   }
 `;
 
