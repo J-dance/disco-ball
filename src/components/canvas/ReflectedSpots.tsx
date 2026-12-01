@@ -8,19 +8,27 @@ import {
   Color,
   DoubleSide,
   DynamicDrawUsage,
+  Euler,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
+  Matrix4,
   ShaderMaterial,
 } from "three";
 import {
   EQUATOR_TILE_COUNT,
   KEY_LIGHT_COLOR,
+  KEY_LIGHT_COOL_COLOR,
   KEY_LIGHT_POSITION,
   RING_COUNT,
   ROOM,
+  SWAY_PIVOT_Y,
   TILE_GAP_RATIO,
   pseudoRandom,
   ringTileCount,
+  stepKeyLightLevel,
+  tileCondition,
+  tileReflectivityFactor,
+  type BallMotion,
 } from "@/lib/discoBall";
 
 /**
@@ -68,8 +76,12 @@ const TERMINATOR_SOFTNESS = 0.08;
  */
 const MIN_REFLECTIVITY = 0.6;
 
-/** How quickly spots fade when the lights switch, per second. */
-const FADE_RATE = 7;
+/**
+ * How unevenly the spots fade when the light switches, as a share of the fade.
+ * The dimmest spots go first and come back last, the way the eye loses faint
+ * spots before bright ones as a lamp dims, instead of the wall going dark at once.
+ */
+const FADE_STAGGER = 0.45;
 
 /** Quad size relative to the spot, leaving room for the soft edge. */
 const QUAD_PAD = 1.25;
@@ -82,6 +94,8 @@ interface TileData {
   normals: Float32Array;
   /** How much of the light each tile's mirror sends on, 0–1. */
   reflectivity: Float32Array;
+  /** 0–1: how early in a switch-off this tile's spot goes out. Dimmer spots go first. */
+  fadeOrder: Float32Array;
 }
 
 /**
@@ -99,6 +113,7 @@ function createTileData(): TileData {
   const centers = new Float32Array(count * 3);
   const normals = new Float32Array(count * 3);
   const reflectivity = new Float32Array(count);
+  const fadeOrder = new Float32Array(count);
   let i = 0;
 
   for (let ring = 0; ring < RING_COUNT; ring++) {
@@ -136,12 +151,15 @@ function createTileData(): TileData {
 
       centers.set([cx, cy, cz], i * 3);
       normals.set([nx, ny, nz], i * 3);
-      reflectivity[i] = MIN_REFLECTIVITY + (1 - MIN_REFLECTIVITY) * pseudoRandom(ring + 29, col + 83);
+      // Same wear as the facet texture: chipped and tarnished tiles cast dimmer spots.
+      const wear = tileReflectivityFactor(tileCondition(ring, col));
+      reflectivity[i] = (MIN_REFLECTIVITY + (1 - MIN_REFLECTIVITY) * pseudoRandom(ring + 29, col + 83)) * wear;
+      fadeOrder[i] = 0.6 * (1 - reflectivity[i]) + 0.4 * pseudoRandom(ring + 47, col + 151);
       i++;
     }
   }
 
-  return { count, centers, normals, reflectivity };
+  return { count, centers, normals, reflectivity, fadeOrder };
 }
 
 const vertexShader = /* glsl */ `
@@ -149,16 +167,22 @@ const vertexShader = /* glsl */ `
   attribute vec3 iAxisU;
   attribute vec3 iAxisV;
   attribute float iIntensity;
+  attribute float iFadeOrder;
+
+  uniform float uFade;
 
   varying vec2 vLocal;
   varying float vIntensity;
 
   void main() {
-    vIntensity = iIntensity;
+    // Each spot fades over its own slice of the switch, staggered by its order.
+    float stagger = ${FADE_STAGGER.toFixed(3)};
+    float fade = clamp((uFade - iFadeOrder * stagger) / (1.0 - stagger), 0.0, 1.0);
+    vIntensity = iIntensity * fade;
 
     // Unlit tiles cast no spot: move the quad outside clip space so it costs
     // no fragments at all.
-    if (iIntensity <= 0.0) {
+    if (vIntensity <= 0.0) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
     }
@@ -171,7 +195,6 @@ const vertexShader = /* glsl */ `
 
 const fragmentShader = /* glsl */ `
   uniform vec3 uColor;
-  uniform float uFade;
 
   varying vec2 vLocal;
   varying float vIntensity;
@@ -188,14 +211,14 @@ const fragmentShader = /* glsl */ `
     // Each channel gets a slightly different size, so spots carry a faint
     // warm fringe at their edge, the way light split by the mirror glass does.
     vec3 shape = vec3(spot(vLocal, 1.0), spot(vLocal, 0.975), spot(vLocal, 0.95));
-    vec3 light = uColor * shape * vIntensity * ${SPOT_PEAK.toFixed(3)} * uFade;
+    vec3 light = uColor * shape * vIntensity * ${SPOT_PEAK.toFixed(3)};
     gl_FragColor = vec4(light, 1.0);
   }
 `;
 
 interface ReflectedSpotsProps {
-  /** The ball's current spin angle — shared with DiscoBall so spots never drift out of sync with it. */
-  rotationRef: MutableRefObject<number>;
+  /** The ball's spin and sway this frame, written by DiscoBall, so spots never drift out of sync with it. */
+  motionRef: MutableRefObject<BallMotion>;
   ballRadius: number;
   isOn: boolean;
 }
@@ -214,7 +237,13 @@ interface ReflectedSpotsProps {
  * as they cross a wall at a shallow angle, and they bend in perspective as
  * they slide onto the floor and ceiling.
  */
-export function ReflectedSpots({ rotationRef, ballRadius, isOn }: ReflectedSpotsProps) {
+// Allocated once rather than per frame.
+const SPOT_COLOR_HOT = new Color(KEY_LIGHT_COLOR);
+const SPOT_COLOR_COOL = new Color(KEY_LIGHT_COOL_COLOR);
+const swayEuler = new Euler();
+const swayMatrix = new Matrix4();
+
+export function ReflectedSpots({ motionRef, ballRadius, isOn }: ReflectedSpotsProps) {
   const invalidate = useThree((state) => state.invalidate);
   const tiles = useMemo(createTileData, []);
   const fadeRef = useRef(isOn ? 1 : 0);
@@ -235,6 +264,7 @@ export function ReflectedSpots({ rotationRef, ballRadius, isOn }: ReflectedSpots
     geo.setAttribute("iAxisU", attrs.axisU);
     geo.setAttribute("iAxisV", attrs.axisV);
     geo.setAttribute("iIntensity", attrs.intensity);
+    geo.setAttribute("iFadeOrder", new InstancedBufferAttribute(tiles.fadeOrder, 1));
     return { geometry: geo, attributes: attrs };
   }, [tiles]);
 
@@ -244,7 +274,7 @@ export function ReflectedSpots({ rotationRef, ballRadius, isOn }: ReflectedSpots
         vertexShader,
         fragmentShader,
         uniforms: {
-          uColor: { value: new Color(KEY_LIGHT_COLOR) },
+          uColor: { value: new Color().lerpColors(SPOT_COLOR_COOL, SPOT_COLOR_HOT, Math.sqrt(fadeRef.current)) },
           uFade: { value: fadeRef.current },
         },
         transparent: true,
@@ -265,19 +295,27 @@ export function ReflectedSpots({ rotationRef, ballRadius, isOn }: ReflectedSpots
   useEffect(() => invalidate(), [isOn, invalidate]);
 
   useFrame((_, delta) => {
-    const target = isOn ? 1 : 0;
-    fadeRef.current += (target - fadeRef.current) * (1 - Math.exp(-delta * FADE_RATE));
-    if (Math.abs(target - fadeRef.current) < 0.001) fadeRef.current = target;
-    else invalidate();
+    // Same steps as the key light itself (see Lights), so spots and glints
+    // dim and warm together.
+    fadeRef.current = stepKeyLightLevel(fadeRef.current, isOn, delta);
+    if (fadeRef.current !== (isOn ? 1 : 0)) invalidate();
     material.uniforms.uFade.value = fadeRef.current;
+    material.uniforms.uColor.value.lerpColors(SPOT_COLOR_COOL, SPOT_COLOR_HOT, Math.sqrt(fadeRef.current));
     // Fully faded: skip the draw call and the per-tile work entirely.
     material.visible = fadeRef.current > 0;
     if (!material.visible) return;
 
     const [lightX, lightY, lightZ] = KEY_LIGHT_POSITION;
-    const angle = rotationRef.current;
-    const cosA = Math.cos(angle);
-    const sinA = Math.sin(angle);
+    const motion = motionRef.current;
+    const cosA = Math.cos(motion.spin);
+    const sinA = Math.sin(motion.spin);
+    // The sway swings the whole ball about the pivot above it, the same
+    // rotation DiscoBall gives its sway group. Read as a 3×3 (column-major),
+    // with the ball's centre carried round the pivot by it.
+    const m = swayMatrix.makeRotationFromEuler(swayEuler.set(motion.swayX, 0, motion.swayZ)).elements;
+    const ballX = m[4] * -SWAY_PIVOT_Y;
+    const ballY = SWAY_PIVOT_Y + m[5] * -SWAY_PIVOT_Y;
+    const ballZ = m[6] * -SWAY_PIVOT_Y;
     // Half the edge of one tile's mirror, without its grout.
     const halfTile = ((Math.PI * ballRadius) / EQUATOR_TILE_COUNT) * (1 - 2 * TILE_GAP_RATIO);
 
@@ -290,13 +328,19 @@ export function ReflectedSpots({ rotationRef, ballRadius, isOn }: ReflectedSpots
     for (let i = 0; i < count; i++) {
       const k = i * 3;
 
-      // Spin into place. Same rotation as the ball's group (rotation.y).
-      const px = (centers[k] * cosA + centers[k + 2] * sinA) * ballRadius;
-      const py = centers[k + 1] * ballRadius;
-      const pz = (-centers[k] * sinA + centers[k + 2] * cosA) * ballRadius;
-      const nx = normals[k] * cosA + normals[k + 2] * sinA;
-      const ny = normals[k + 1];
-      const nz = -normals[k] * sinA + normals[k + 2] * cosA;
+      // Spin into place (the ball's rotation.y), then swing with the sway.
+      const sx = (centers[k] * cosA + centers[k + 2] * sinA) * ballRadius;
+      const sy = centers[k + 1] * ballRadius;
+      const sz = (-centers[k] * sinA + centers[k + 2] * cosA) * ballRadius;
+      const snx = normals[k] * cosA + normals[k + 2] * sinA;
+      const sny = normals[k + 1];
+      const snz = -normals[k] * sinA + normals[k + 2] * cosA;
+      const px = ballX + m[0] * sx + m[4] * sy + m[8] * sz;
+      const py = ballY + m[1] * sx + m[5] * sy + m[9] * sz;
+      const pz = ballZ + m[2] * sx + m[6] * sy + m[10] * sz;
+      const nx = m[0] * snx + m[4] * sny + m[8] * snz;
+      const ny = m[1] * snx + m[5] * sny + m[9] * snz;
+      const nz = m[2] * snx + m[6] * sny + m[10] * snz;
 
       // Direction from this tile to the light.
       let lx = lightX - px;

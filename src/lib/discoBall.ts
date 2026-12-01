@@ -25,7 +25,11 @@ const data = discoBallPresetsData as DiscoBallPresetsFile;
 
 export const DISCO_BALL_PRESETS: DiscoBallPreset[] = data.presets;
 
-/** Radians per second of idle spin. Shared by every preset. */
+/**
+ * Radians per second of idle spin, shared by every preset. 0.15 is about
+ * 1.4 RPM: real disco ball motors turn at 1–2 RPM, slow enough that the
+ * spots drift rather than race.
+ */
 export const DISCO_BALL_ROTATION_SPEED: number = data.rotationSpeed;
 
 /** Ball radius at MAX_SCENE_ASPECT (wide desktop) — see `src/lib/responsiveScale.ts`. */
@@ -76,6 +80,43 @@ export function ringTileCount(ringIndex: number): number {
   return Math.max(MIN_TILES_PER_RING, Math.round(EQUATOR_TILE_COUNT * Math.sin(theta)));
 }
 
+/** What has happened to one tile over the ball's life. */
+export interface TileCondition {
+  /** Which corner has chipped away (0–3, clockwise from top-left), or -1 for none. */
+  chippedCorner: number;
+  /** 0 for a clean mirror, up to 1 for a badly tarnished one. */
+  dullness: number;
+}
+
+/** About 1 in 30 has lost a corner. */
+const CHIPPED_TILE_CHANCE = 0.033;
+/** About 1 in 14 has dulled or tarnished. */
+const DULL_TILE_CHANCE = 0.07;
+
+/**
+ * Wear on a given tile. Deterministic, so the ball's facet texture and the
+ * reflected spots agree tile for tile: a chipped or dull tile on the ball
+ * casts a dimmer spot on the wall.
+ */
+export function tileCondition(ring: number, col: number): TileCondition {
+  const chipped = pseudoRandom(ring + 3, col + 131) < CHIPPED_TILE_CHANCE;
+  const dull = pseudoRandom(ring + 19, col + 211) < DULL_TILE_CHANCE;
+  return {
+    chippedCorner: chipped ? Math.floor(pseudoRandom(ring + 57, col + 23) * 4) : -1,
+    dullness: dull ? 0.5 + 0.5 * pseudoRandom(ring + 37, col + 89) : 0,
+  };
+}
+
+/**
+ * How much of the light a tile in this condition sends on, as a factor of a
+ * clean tile's: a chip loses some mirror area, tarnish scatters light away.
+ */
+export function tileReflectivityFactor(condition: TileCondition): number {
+  let factor = 1 - 0.65 * condition.dullness;
+  if (condition.chippedCorner >= 0) factor *= 0.75;
+  return factor;
+}
+
 // ---------------------------------------------------------------------------
 // Room
 // ---------------------------------------------------------------------------
@@ -120,3 +161,66 @@ export const KEY_LIGHT_POSITION: [number, number, number] = [-0.8, 6, -1.2];
 
 /** Slightly warm white, like a halogen pin spot. */
 export const KEY_LIGHT_COLOR = "#fff1de";
+
+// ---------------------------------------------------------------------------
+// Hanging and sway
+// ---------------------------------------------------------------------------
+
+/** Height of the ceiling-mounted motor the ball hangs from. Its chain starts just below it. */
+export const MOTOR_HEIGHT = 0.14;
+
+/** Where the chain meets the motor: the point the ball swings about. */
+export const SWAY_PIVOT_Y = ROOM.ceiling - MOTOR_HEIGHT;
+
+/**
+ * Peak swing either way, in radians, about the x and z axes. The motor's
+ * slight imbalance keeps a running ball swaying a little; at this size the
+ * ball itself barely moves, but its spots on the far walls visibly wobble.
+ */
+export const SWAY_AMPLITUDE: [number, number] = [0.007, 0.005];
+
+/**
+ * Swing periods, in seconds, about x and z. A pendulum this long swings about
+ * every 4 s; the two differ slightly, so the swing slowly turns from a line
+ * into an ellipse and back instead of repeating exactly.
+ */
+export const SWAY_PERIOD: [number, number] = [4.1, 4.6];
+
+/**
+ * The ball's movement this frame, written by the ball and read by the spots,
+ * so both always place every tile in the same spot.
+ */
+export interface BallMotion {
+  /** Spin about the vertical axis, in radians. */
+  spin: number;
+  /** Swing about the x and z axes through `SWAY_PIVOT_Y`, in radians. */
+  swayX: number;
+  swayZ: number;
+}
+
+// ---------------------------------------------------------------------------
+// Switching the light
+// ---------------------------------------------------------------------------
+
+/** Seconds (time constant) for the pin spot to come up when switched on. */
+const KEY_LIGHT_RISE_SECONDS = 0.1;
+/**
+ * Seconds (time constant) for it to die away when switched off. A halogen
+ * filament glows on for a moment as it cools, so off is slower than on.
+ */
+const KEY_LIGHT_DECAY_SECONDS = 0.35;
+
+/** The orange a halogen filament cools through as it dims. */
+export const KEY_LIGHT_COOL_COLOR = "#ff8a3d";
+
+/**
+ * Moves the pin spot's level (0 off, 1 full) one frame toward on or off.
+ * The ball's light, the spots and their colour all step with this, so they
+ * dim and warm together.
+ */
+export function stepKeyLightLevel(level: number, isOn: boolean, delta: number): number {
+  const target = isOn ? 1 : 0;
+  const seconds = isOn ? KEY_LIGHT_RISE_SECONDS : KEY_LIGHT_DECAY_SECONDS;
+  const next = level + (target - level) * (1 - Math.exp(-delta / seconds));
+  return Math.abs(target - next) < 0.001 ? target : next;
+}

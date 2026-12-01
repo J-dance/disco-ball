@@ -2,8 +2,17 @@
 
 import { Environment, useEnvironment } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
-import { CanvasTexture, Color, Vector2, type Mesh, Texture } from "three";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import {
+  CanvasTexture,
+  Color,
+  Object3D,
+  Vector2,
+  type Group,
+  type InstancedMesh,
+  type MeshStandardMaterial,
+} from "three";
+import { OrbitHint } from "@/components/OrbitHint";
 import { ReflectedSpots } from "@/components/canvas/ReflectedSpots";
 import { RoomWalls } from "@/components/canvas/RoomWalls";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
@@ -18,12 +27,20 @@ import {
   DISCO_BALL_PRESETS,
   DISCO_BALL_ROTATION_SPEED,
   KEY_LIGHT_COLOR,
+  KEY_LIGHT_COOL_COLOR,
   KEY_LIGHT_POSITION,
+  MOTOR_HEIGHT,
   RING_COUNT,
   ROOM,
+  SWAY_AMPLITUDE,
+  SWAY_PERIOD,
+  SWAY_PIVOT_Y,
   TILE_GAP_RATIO,
   pseudoRandom,
   ringTileCount,
+  stepKeyLightLevel,
+  tileCondition,
+  type BallMotion,
 } from "@/lib/discoBall";
 import { lerp, sceneScaleFactor } from "@/lib/responsiveScale";
 import { PALETTE } from "@/lib/theme";
@@ -45,6 +62,55 @@ const TEXTURE_HEIGHT = 1024;
 
 const DEFAULT_PRESET = DISCO_BALL_PRESETS[0];
 
+/** Grout between tiles, and the backing a chipped corner leaves bare. */
+const GROUT_COLOR = "#3a3a3d";
+const GROUT_NORMAL = "#8080ff";
+const GROUT_ROUGHNESS = "#c8c8c8";
+/** Width, in texels, of the darker band round each tile where its glass edge shows. */
+const EDGE_WIDTH = 2;
+
+/** A grey of the given brightness with mirror glass's faint green-blue cast. */
+function mirrorTint(brightness: number): string {
+  return `rgb(${Math.round(brightness * 0.95)}, ${Math.round(brightness)}, ${Math.round(brightness * 0.98)})`;
+}
+
+/**
+ * Knocks a triangular chip out of one corner of a tile, showing the grout
+ * backing beneath. `size` (0–1) varies the chip from a nick to a third of the tile.
+ */
+function paintChip(
+  ctxColor: CanvasRenderingContext2D,
+  ctxNormal: CanvasRenderingContext2D,
+  ctxRoughness: CanvasRenderingContext2D,
+  corner: number,
+  px: number,
+  py: number,
+  w: number,
+  h: number,
+  size: number,
+) {
+  const cw = w * (0.25 + 0.3 * size);
+  const ch = h * (0.25 + 0.3 * (1 - size));
+  // Corners clockwise from top-left; each chip runs along the tile's two edges.
+  const x = corner === 1 || corner === 2 ? px + w : px;
+  const y = corner >= 2 ? py + h : py;
+  const dx = corner === 1 || corner === 2 ? -cw : cw;
+  const dy = corner >= 2 ? -ch : ch;
+  for (const [ctx, fill] of [
+    [ctxColor, GROUT_COLOR],
+    [ctxNormal, GROUT_NORMAL],
+    [ctxRoughness, GROUT_ROUGHNESS],
+  ] as const) {
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + dx, y);
+    ctx.lineTo(x, y + dy);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
 /**
  * Paints the three textures that fake the mirrored surface onto a plain sphere.
  *
@@ -58,6 +124,10 @@ const DEFAULT_PRESET = DISCO_BALL_PRESETS[0];
  * - `roughnessMap` varies mirror sharpness per tile, so tiles light up at
  *   different moments instead of the whole ball flashing in unison.
  * - `map` varies base brightness per tile, adding subtle depth.
+ *
+ * Tiles also carry wear (`tileCondition`): a few are chipped and some are
+ * tarnished. The reflected spots read the same wear, so a worn tile on the
+ * ball casts a dimmer spot on the wall.
  */
 function createFacetMaps(maxTilt: number) {
   const canvasColor = document.createElement("canvas");
@@ -76,11 +146,11 @@ function createFacetMaps(maxTilt: number) {
 
   // Fill the grout between tiles first; tiles are then painted on top.
   // #8080ff is the neutral normal (pointing straight out of the surface).
-  ctxColor.fillStyle = "#3a3a3d";
+  ctxColor.fillStyle = GROUT_COLOR;
   ctxColor.fillRect(0, 0, TEXTURE_WIDTH, TEXTURE_HEIGHT);
-  ctxNormal.fillStyle = "#8080ff";
+  ctxNormal.fillStyle = GROUT_NORMAL;
   ctxNormal.fillRect(0, 0, TEXTURE_WIDTH, TEXTURE_HEIGHT);
-  ctxRoughness.fillStyle = "#c8c8c8";
+  ctxRoughness.fillStyle = GROUT_ROUGHNESS;
   ctxRoughness.fillRect(0, 0, TEXTURE_WIDTH, TEXTURE_HEIGHT);
 
   const rowHeight = TEXTURE_HEIGHT / RING_COUNT;
@@ -100,6 +170,8 @@ function createFacetMaps(maxTilt: number) {
       const py = rowY + gapY;
       const w = colWidth - gapX * 2;
 
+      const condition = tileCondition(ring, col);
+
       // Jitter this tile's surface normal, then normalise to a unit vector so
       // the lighting maths stays correct. Encoding maps the -1..1 range onto
       // 0..255, which is the convention shaders expect from a normal map.
@@ -112,14 +184,24 @@ function createFacetMaps(maxTilt: number) {
       ctxNormal.fillStyle = `rgb(${Math.round((nx * 0.5 + 0.5) * 255)}, ${Math.round((ny * 0.5 + 0.5) * 255)}, ${Math.round((nz * 0.5 + 0.5) * 255)})`;
       ctxNormal.fillRect(px, py, w, h);
 
-      const brightness = 205 + pseudoRandom(ring + 5, col + 5) * 50;
-      ctxColor.fillStyle = `rgb(${brightness}, ${brightness}, ${brightness + 3})`;
+      // Mirror glass has a faint green-blue cast, strongest where light runs
+      // through the glass's edge; tarnished tiles are darker and greyer.
+      const brightness = (205 + pseudoRandom(ring + 5, col + 5) * 50) * (1 - 0.3 * condition.dullness);
+      ctxColor.fillStyle = mirrorTint(brightness);
       ctxColor.fillRect(px, py, w, h);
+      ctxColor.strokeStyle = mirrorTint(brightness * 0.72);
+      ctxColor.lineWidth = EDGE_WIDTH;
+      ctxColor.strokeRect(px + EDGE_WIDTH / 2, py + EDGE_WIDTH / 2, w - EDGE_WIDTH, h - EDGE_WIDTH);
 
-      // Low values keep tiles mirror-like; the spread is what staggers the glints.
-      const rough = 15 + pseudoRandom(ring + 9, col + 9) * 35;
+      // Low values keep tiles mirror-like; the spread is what staggers the
+      // glints. Tarnish scatters the reflection, so dull tiles are far rougher.
+      const rough = 15 + pseudoRandom(ring + 9, col + 9) * 35 + condition.dullness * 110;
       ctxRoughness.fillStyle = `rgb(${rough}, ${rough}, ${rough})`;
       ctxRoughness.fillRect(px, py, w, h);
+
+      if (condition.chippedCorner >= 0) {
+        paintChip(ctxColor, ctxNormal, ctxRoughness, condition.chippedCorner, px, py, w, h, pseudoRandom(ring + 61, col + 43));
+      }
     }
   }
 
@@ -137,14 +219,28 @@ interface DiscoBallProps {
   rotationSpeed: number;
   isOn: boolean;
   radius: number;
-  /** Shared with ReflectedSpots so the spots on the walls never drift out of sync with the ball. */
-  rotationRef: MutableRefObject<number>;
+  /** Written here every frame and read by ReflectedSpots, so the spots on the walls never drift out of sync with the ball. */
+  motionRef: MutableRefObject<BallMotion>;
 }
 
-function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, radius, rotationRef }: DiscoBallProps) {
-  const groupRef = useRef<any>(null);
-  const materialRef = useRef<any>(null);
-  const currentSpeedRef = useRef(0);
+/**
+ * Seconds (time constant) for the motor to bring the ball up to speed, and
+ * for the ball to coast down once switched off. A heavy ball on a small
+ * motor takes its time either way, and longer to stop than to start.
+ */
+const SPIN_UP_SECONDS = 1.2;
+const SPIN_DOWN_SECONDS = 2.6;
+
+/** Size of the steel cap fixed to the ball's crown, where the chain hooks on. */
+const CROWN_CAP_RADIUS = 0.035;
+const CROWN_CAP_HEIGHT = 0.03;
+
+function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, radius, motionRef }: DiscoBallProps) {
+  const swayRef = useRef<Group>(null);
+  const spinRef = useRef<Group>(null);
+  const materialRef = useRef<MeshStandardMaterial>(null);
+  const speedRef = useRef(0);
+  const swayTimeRef = useRef(0);
   const facetMaps = useMemo(() => createFacetMaps(maxTilt), [maxTilt]);
 
   // Canvas textures hold GPU memory that garbage collection won't reclaim,
@@ -158,36 +254,133 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, radius, r
   }, [facetMaps]);
 
   useFrame((_, delta) => {
-    if (!groupRef.current || !materialRef.current) return;
+    if (!swayRef.current || !spinRef.current || !materialRef.current) return;
+    const motion = motionRef.current;
 
-    // Ease the spin rate toward its target instead of snapping, so the ball
-    // winds up to speed and spins down rather than starting/stopping instantly.
+    // The motor eases the spin up and down rather than snapping it.
     const targetSpeed = animate ? rotationSpeed : 0;
-    currentSpeedRef.current += (targetSpeed - currentSpeedRef.current) * 0.03;
-    rotationRef.current += delta * currentSpeedRef.current;
-    groupRef.current.rotation.y = rotationRef.current;
+    const seconds = targetSpeed > speedRef.current ? SPIN_UP_SECONDS : SPIN_DOWN_SECONDS;
+    speedRef.current += (targetSpeed - speedRef.current) * (1 - Math.exp(-delta / seconds));
+    motion.spin += delta * speedRef.current;
+
+    // The motor's slight imbalance is what keeps the ball swaying, so the
+    // swing grows and settles with the spin.
+    const swayLevel = rotationSpeed > 0 ? speedRef.current / rotationSpeed : 0;
+    swayTimeRef.current += delta;
+    const t = swayTimeRef.current;
+    motion.swayX = SWAY_AMPLITUDE[0] * swayLevel * Math.sin((2 * Math.PI * t) / SWAY_PERIOD[0]);
+    motion.swayZ = SWAY_AMPLITUDE[1] * swayLevel * Math.sin((2 * Math.PI * t) / SWAY_PERIOD[1] + 1.3);
+
+    swayRef.current.rotation.set(motion.swayX, 0, motion.swayZ);
+    spinRef.current.rotation.y = motion.spin;
 
     // Reduce shine when OFF by lowering envMapIntensity
     const targetIntensity = isOn ? BALL_ENV_INTENSITY : 0.3;
-    const current = materialRef.current.envMapIntensity;
-    materialRef.current.envMapIntensity += (targetIntensity - current) * 0.1;
+    const material = materialRef.current;
+    material.envMapIntensity += (targetIntensity - material.envMapIntensity) * 0.1;
   });
 
   return (
-    <group ref={groupRef} position={[0, 0, 0]}>
-      <mesh>
-        <sphereGeometry args={[radius, 96, 96]} />
-        <meshStandardMaterial
-          ref={materialRef}
-          color={0xffffff}
-          map={facetMaps.map}
-          metalness={1}
-          roughness={roughness}
-          roughnessMap={facetMaps.roughnessMap}
-          normalMap={facetMaps.normalMap}
-          normalScale={new Vector2(1.8, 1.8)}
-          envMapIntensity={BALL_ENV_INTENSITY}
-        />
+    // Swings about the point where the chain meets the motor. The inner group
+    // moves everything back down, so world positions read as usual at rest.
+    <group ref={swayRef} position={[0, SWAY_PIVOT_Y, 0]}>
+      <group position={[0, -SWAY_PIVOT_Y, 0]}>
+        <Chain top={SWAY_PIVOT_Y} bottom={radius + CROWN_CAP_HEIGHT} />
+        <group ref={spinRef}>
+          <mesh>
+            <sphereGeometry args={[radius, 96, 96]} />
+            <meshStandardMaterial
+              ref={materialRef}
+              color={0xffffff}
+              map={facetMaps.map}
+              metalness={1}
+              roughness={roughness}
+              roughnessMap={facetMaps.roughnessMap}
+              normalMap={facetMaps.normalMap}
+              normalScale={new Vector2(1.8, 1.8)}
+              envMapIntensity={BALL_ENV_INTENSITY}
+            />
+          </mesh>
+          {/* It sinks a little into the ball so no gap shows against the
+              curve of the tiles. */}
+          <mesh position={[0, radius + CROWN_CAP_HEIGHT / 2 - 0.006, 0]}>
+            <cylinderGeometry args={[CROWN_CAP_RADIUS * 0.6, CROWN_CAP_RADIUS, CROWN_CAP_HEIGHT, 20]} />
+            <meshStandardMaterial color="#b9b9be" metalness={1} roughness={0.35} envMapIntensity={1.2} />
+          </mesh>
+        </group>
+      </group>
+    </group>
+  );
+}
+
+/** One chain link: an oval ring of steel wire. */
+const LINK_RADIUS = 0.011;
+const LINK_WIRE = 0.0026;
+/** Links are stretched along the chain into ovals this much longer than wide. */
+const LINK_STRETCH = 1.6;
+/** Centre-to-centre spacing, so each link passes through the next one's eye. */
+const LINK_PITCH = 2 * (LINK_RADIUS * LINK_STRETCH - LINK_WIRE);
+const STEEL_COLOR = "#a7a7ad";
+
+interface ChainProps {
+  /** Heights the chain runs between, in scene units. */
+  top: number;
+  bottom: number;
+}
+
+/**
+ * The steel chain the ball hangs from: one instanced ring per link, each
+ * turned a quarter turn from the last, as real chain hangs.
+ */
+function Chain({ top, bottom }: ChainProps) {
+  const meshRef = useRef<InstancedMesh>(null);
+  const count = Math.max(1, Math.round((top - bottom) / LINK_PITCH));
+
+  useLayoutEffect(() => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+    const link = new Object3D();
+    for (let i = 0; i < count; i++) {
+      link.position.set(0, top - LINK_PITCH * (i + 0.5), 0);
+      link.rotation.set(0, i % 2 === 0 ? 0 : Math.PI / 2, 0);
+      link.scale.set(1, LINK_STRETCH, 1);
+      link.updateMatrix();
+      mesh.setMatrixAt(i, link.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [count, top]);
+
+  // Keyed on the count: an instanced mesh's capacity is fixed when it's made,
+  // so a resize that changes the ball's radius needs a fresh one.
+  return (
+    <instancedMesh key={count} ref={meshRef} args={[undefined, undefined, count]}>
+      <torusGeometry args={[LINK_RADIUS, LINK_WIRE, 6, 14]} />
+      <meshStandardMaterial color={STEEL_COLOR} metalness={1} roughness={0.3} envMapIntensity={1.4} />
+    </instancedMesh>
+  );
+}
+
+/**
+ * The motor that turns the ball, fixed to the ceiling: a mounting plate, the
+ * motor housing, and a short shaft down to the chain.
+ */
+function CeilingMotor() {
+  const plateHeight = 0.015;
+  const shaftHeight = 0.03;
+  const bodyHeight = MOTOR_HEIGHT - plateHeight - shaftHeight;
+  return (
+    <group position={[0, ROOM.ceiling, 0]}>
+      <mesh position={[0, -plateHeight / 2, 0]}>
+        <cylinderGeometry args={[0.11, 0.11, plateHeight, 32]} />
+        <meshStandardMaterial color="#1d1c21" metalness={0.4} roughness={0.6} envMapIntensity={0.6} />
+      </mesh>
+      <mesh position={[0, -plateHeight - bodyHeight / 2, 0]}>
+        <cylinderGeometry args={[0.065, 0.07, bodyHeight, 32]} />
+        <meshStandardMaterial color="#26252b" metalness={0.5} roughness={0.45} envMapIntensity={0.8} />
+      </mesh>
+      <mesh position={[0, -plateHeight - bodyHeight - shaftHeight / 2, 0]}>
+        <cylinderGeometry args={[0.008, 0.008, shaftHeight, 12]} />
+        <meshStandardMaterial color={STEEL_COLOR} metalness={1} roughness={0.3} envMapIntensity={1.4} />
       </mesh>
     </group>
   );
@@ -207,109 +400,6 @@ function PerformanceMonitor() {
   return null;
 }
 
-function createTwistedNormalMap(): Texture | null {
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-
-  ctx.fillStyle = "#8080ff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  const turns = 6;
-  const lineWidth = 6;
-  ctx.strokeStyle = "#9090ff";
-  ctx.lineWidth = lineWidth;
-  ctx.lineCap = "round";
-
-  for (let turn = 0; turn < turns; turn++) {
-    ctx.beginPath();
-    for (let y = 0; y < canvas.height; y++) {
-      const spiral = Math.sin((y / canvas.height) * Math.PI * 2 + (turn / turns) * Math.PI * 2);
-      const x = canvas.width / 2 + spiral * 35;
-      if (y === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-
-  return new CanvasTexture(canvas);
-}
-
-interface HangingStringProps {
-  isOn: boolean;
-  ballRadius: number;
-}
-
-// Allocated once rather than per frame — they're only ever read as lerp targets.
-const WIRE_COLOR_ON = new Color(0xf5f5f5);
-const WIRE_COLOR_OFF = new Color(0x2a2a2a);
-const FERRULE_COLOR_ON = new Color(0xd4af37);
-const FERRULE_COLOR_OFF = new Color(0x4a4a3a);
-
-function HangingString({ isOn, ballRadius }: HangingStringProps) {
-  const groupRef = useRef<any>(null);
-  const wireRef = useRef<any>(null);
-  const ferruleRef = useRef<any>(null);
-  const normalMap = useMemo(() => createTwistedNormalMap(), []);
-
-  useEffect(() => {
-    return () => {
-      normalMap?.dispose();
-    };
-  }, [normalMap]);
-
-  useFrame(() => {
-    if (!wireRef.current || !ferruleRef.current) return;
-
-    // Darken wire when OFF
-    const targetWireColor = isOn ? WIRE_COLOR_ON : WIRE_COLOR_OFF;
-    const targetFerruleColor = isOn ? FERRULE_COLOR_ON : FERRULE_COLOR_OFF;
-    const targetEmissive = isOn ? 0.3 : 0.05;
-
-    wireRef.current.color.lerp(targetWireColor, 0.1);
-    wireRef.current.emissiveIntensity += (targetEmissive - wireRef.current.emissiveIntensity) * 0.1;
-    ferruleRef.current.color.lerp(targetFerruleColor, 0.1);
-  });
-
-  // The wire runs from just inside the ball's crown (so no gap shows at the
-  // join) up to the ceiling, which the camera can now orbit low enough to see.
-  const bottomY = ballRadius - 0.3;
-  const stringLength = ROOM.ceiling - bottomY;
-  const topY = bottomY + stringLength / 2;
-
-  return (
-    <group ref={groupRef} position={[0, topY, 0]}>
-      {/* Thin nylon wire - glossy and reflective */}
-      <mesh>
-        <cylinderGeometry args={[0.0025, 0.0025, stringLength, 16]} />
-        <meshStandardMaterial
-          ref={wireRef}
-          color="#f5f5f5"
-          roughness={0.1}
-          metalness={0.9}
-          envMapIntensity={2.5}
-          emissive="#e8e8e8"
-          emissiveIntensity={0.3}
-        />
-      </mesh>
-
-      {/* Metal ferrule where the wire meets its ceiling mount */}
-      <mesh position={[0, stringLength / 2 - 0.015, 0]}>
-        <cylinderGeometry args={[0.015, 0.014, 0.03, 24]} />
-        <meshStandardMaterial
-          ref={ferruleRef}
-          color="#d4af37"
-          roughness={0.15}
-          metalness={0.95}
-          envMapIntensity={1.8}
-        />
-      </mesh>
-    </group>
-  );
-}
-
 interface DiscoBallSceneProps {
   roughness?: number;
   maxTilt?: number;
@@ -326,13 +416,18 @@ interface LightsProps {
   isOn: boolean;
 }
 
+// Allocated once rather than per frame: the key light's colour is mixed between them.
+const KEY_COLOR_HOT = new Color(KEY_LIGHT_COLOR);
+const KEY_COLOR_COOL = new Color(KEY_LIGHT_COOL_COLOR);
+
 function Lights({ isOn }: LightsProps) {
   const ambientRef = useRef<any>(null);
   const directionalRef = useRef<any>(null);
   const pointRef = useRef<any>(null);
   const keyRef = useRef<any>(null);
+  const keyLevelRef = useRef(isOn ? 1 : 0);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     if (!ambientRef.current || !directionalRef.current || !pointRef.current || !keyRef.current) return;
 
     // Smoothly tween intensity based on switch state
@@ -346,7 +441,12 @@ function Lights({ isOn }: LightsProps) {
     ambientRef.current.intensity += (targetAmbient - currentAmbient) * 0.1;
     directionalRef.current.intensity += (targetIntensity - currentDirectional) * 0.1;
     pointRef.current.intensity += ((isOn ? 1.2 : 0.01) - currentPoint) * 0.1;
-    keyRef.current.intensity += ((isOn ? KEY_LIGHT_INTENSITY : 0) - keyRef.current.intensity) * 0.1;
+    // The pin spot dims like a halogen bulb: it glows orange for a moment as
+    // the filament cools. ReflectedSpots steps the same level, so the spots
+    // on the walls dim and warm in step with the glints on the ball.
+    keyLevelRef.current = stepKeyLightLevel(keyLevelRef.current, isOn, delta);
+    keyRef.current.intensity = KEY_LIGHT_INTENSITY * keyLevelRef.current;
+    keyRef.current.color.lerpColors(KEY_COLOR_COOL, KEY_COLOR_HOT, Math.sqrt(keyLevelRef.current));
   });
 
   return (
@@ -383,7 +483,7 @@ export function DiscoBallScene({
   const reducedMotion = useReducedMotion();
   const aspect = useViewportAspect();
   const ballRadius = lerp(BALL_RADIUS_MIN, BALL_RADIUS_MAX, sceneScaleFactor(aspect));
-  const rotationRef = useRef(0);
+  const motionRef = useRef<BallMotion>({ spin: 0, swayX: 0, swayZ: 0 });
   const [loadHdri, setLoadHdri] = useState(false);
   const [internalIsOn, setInternalIsOn] = useState(true);
 
@@ -421,8 +521,7 @@ export function DiscoBallScene({
         <CameraPositioner />
         <Lights isOn={isOn} />
         <RoomWalls />
-        <ReflectedSpots rotationRef={rotationRef} ballRadius={ballRadius} isOn={isOn} />
-        <HangingString isOn={isOn} ballRadius={ballRadius} />
+        <CeilingMotor />
         <DiscoBall
           animate={!reducedMotion && isOn}
           isOn={isOn}
@@ -430,8 +529,10 @@ export function DiscoBallScene({
           maxTilt={maxTilt}
           rotationSpeed={rotationSpeed}
           radius={ballRadius}
-          rotationRef={rotationRef}
+          motionRef={motionRef}
         />
+        {/* After the ball, so it reads this frame's motion rather than the last one's. */}
+        <ReflectedSpots motionRef={motionRef} ballRadius={ballRadius} isOn={isOn} />
         {/* HDRI swapping with pre-loaded files for instant transitions */}
         {loadHdri && <Environment files={isOn ? hdriPath : '/hdris/dark2.hdr'} />}
         {/* Bloom can't glow over a transparent canvas — its halo has no alpha
@@ -439,6 +540,8 @@ export function DiscoBallScene({
         <color attach="background" args={[PAGE_BACKGROUND]} />
         <SceneEffects />
       </SceneCanvas>
+
+      <OrbitHint />
 
       {/* Light on/off toggle — mirrors the Logo button's fixed position, size,
           and rounded-border treatment on the opposite corner so both read as
