@@ -12,6 +12,9 @@ export function isLowPowerDevice(): boolean {
   return smallViewport || fewCores;
 }
 
+/** Lowest pixel ratio the adaptive resolution will fall back to when frames drop. */
+export const MIN_ADAPTIVE_DPR = 0.75;
+
 /**
  * Min/max device pixel ratio for a canvas, as `[min, max]`.
  *

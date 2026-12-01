@@ -214,18 +214,16 @@ const fragmentShader = /* glsl */ `
   varying float vIntensity;
   varying vec3 vColor;
 
-  // A softened, slightly squared-off disc. A mirror tile is square, so its
-  // reflection keeps a hint of corners; the bulb's size rounds them off.
-  float spot(vec2 p, float scale) {
-    vec2 a = abs(p) / scale;
-    float d = pow(pow(a.x, 2.6) + pow(a.y, 2.6), 1.0 / 2.6);
-    return 1.0 - smoothstep(0.5, 1.0, d);
-  }
-
   void main() {
+    // A softened, slightly squared-off disc. A mirror tile is square, so its
+    // reflection keeps a hint of corners; the bulb's size rounds them off.
+    vec2 a = abs(vLocal);
+    float d = pow(pow(a.x, 2.6) + pow(a.y, 2.6), 1.0 / 2.6);
     // Each channel gets a slightly different size, so spots carry a faint
     // warm fringe at their edge, the way light split by the mirror glass does.
-    vec3 shape = vec3(spot(vLocal, 1.0), spot(vLocal, 0.975), spot(vLocal, 0.95));
+    // The norm scales linearly, so one evaluation of it serves all three
+    // channels (the pow calls dominate this shader's cost).
+    vec3 shape = 1.0 - smoothstep(0.5, 1.0, d / vec3(1.0, 0.975, 0.95));
     vec3 light = vColor * shape * vIntensity * ${SPOT_PEAK.toFixed(3)};
     gl_FragColor = vec4(light, 1.0);
   }
