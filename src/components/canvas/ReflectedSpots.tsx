@@ -8,24 +8,22 @@ import {
   Color,
   DoubleSide,
   DynamicDrawUsage,
-  Euler,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
-  Matrix4,
   ShaderMaterial,
 } from "three";
 import {
   EQUATOR_TILE_COUNT,
-  KEY_LIGHT_COLOR,
-  KEY_LIGHT_COOL_COLOR,
-  KEY_LIGHT_POSITION,
+  LAMP_COOL_COLOR,
+  LAMP_HOT_COLOR,
+  PIN_SPOTS,
   RING_COUNT,
   ROOM,
-  SWAY_PIVOT_Y,
   TILE_GAP_RATIO,
+  poseBall,
   pseudoRandom,
   ringTileCount,
-  stepKeyLightLevel,
+  stepLampLevel,
   tileCondition,
   tileReflectivityFactor,
   type BallMotion,
@@ -40,7 +38,7 @@ import {
 const TILE_TILT_JITTER = 0.035;
 
 /**
- * Half the angle the key light's bulb takes up, as seen from the ball. A true
+ * Half the angle each pin spot's bulb takes up, as seen from the ball. A true
  * point light would make every spot a sharp image of its tile; a real bulb has
  * size, so spots grow softer and wider the farther they travel.
  */
@@ -58,6 +56,19 @@ const MAX_STRETCH = 4;
  * amount of light, so a spot spread over more wall is dimmer per pixel.
  */
 const REFERENCE_RADIUS = 0.11;
+
+/**
+ * Pin spot strength, in candela, that casts spots at `SPOT_PEAK`. Weaker
+ * lamps cast proportionally dimmer spots.
+ */
+const REFERENCE_INTENSITY = 40;
+
+/**
+ * Spots dimmer than this, relative to a full-strength spot from a
+ * `REFERENCE_INTENSITY` lamp, aren't drawn. These are the grazing, far-flung
+ * and worn-tile spots: they add clutter to the walls but hardly any light.
+ */
+const MIN_SPOT_STRENGTH = 0.12;
 
 /** Peak spot brightness, in linear light. Above 1.0 is what makes bloom pick them up. */
 const SPOT_PEAK = 1.5;
@@ -168,13 +179,18 @@ const vertexShader = /* glsl */ `
   attribute vec3 iAxisV;
   attribute float iIntensity;
   attribute float iFadeOrder;
+  attribute float iLamp;
 
   uniform float uFade;
+  uniform vec3 uLampColors[${PIN_SPOTS.length}];
 
   varying vec2 vLocal;
   varying float vIntensity;
+  varying vec3 vColor;
 
   void main() {
+    vColor = uLampColors[int(iLamp + 0.5)];
+
     // Each spot fades over its own slice of the switch, staggered by its order.
     float stagger = ${FADE_STAGGER.toFixed(3)};
     float fade = clamp((uFade - iFadeOrder * stagger) / (1.0 - stagger), 0.0, 1.0);
@@ -194,10 +210,9 @@ const vertexShader = /* glsl */ `
 `;
 
 const fragmentShader = /* glsl */ `
-  uniform vec3 uColor;
-
   varying vec2 vLocal;
   varying float vIntensity;
+  varying vec3 vColor;
 
   // A softened, slightly squared-off disc. A mirror tile is square, so its
   // reflection keeps a hint of corners; the bulb's size rounds them off.
@@ -211,7 +226,7 @@ const fragmentShader = /* glsl */ `
     // Each channel gets a slightly different size, so spots carry a faint
     // warm fringe at their edge, the way light split by the mirror glass does.
     vec3 shape = vec3(spot(vLocal, 1.0), spot(vLocal, 0.975), spot(vLocal, 0.95));
-    vec3 light = uColor * shape * vIntensity * ${SPOT_PEAK.toFixed(3)};
+    vec3 light = vColor * shape * vIntensity * ${SPOT_PEAK.toFixed(3)};
     gl_FragColor = vec4(light, 1.0);
   }
 `;
@@ -223,39 +238,52 @@ interface ReflectedSpotsProps {
   isOn: boolean;
 }
 
+// Allocated once rather than per frame.
+const LAMP_HOT = new Color(LAMP_HOT_COLOR);
+const LAMP_COOL = new Color(LAMP_COOL_COLOR);
+const lampColor = new Color();
+
+/**
+ * Each pin spot's light colour: its gel, scaled by its strength against
+ * `REFERENCE_INTENSITY`, so a weaker gelled lamp casts dimmer spots.
+ */
+const PIN_SPOT_TINTS = PIN_SPOTS.map((spot) => new Color(spot.gel).multiplyScalar(spot.intensity / REFERENCE_INTENSITY));
+
 /**
  * The spots of light a disco ball throws around a room, computed from the
  * ball rather than faked.
  *
- * Each frame, for every tile: spin it to the ball's current angle, reflect
- * the key light off it, and follow that ray out until it hits a wall of
- * `ROOM`. One spot is drawn where it lands, as one instance of a single
- * shared quad, so the whole field is one draw call.
+ * Each frame, for every tile and every pin spot: spin and swing the tile to
+ * the ball's current pose, reflect that pin spot off it, and follow the ray
+ * out until it hits a wall of `ROOM`. One spot is drawn where it lands, as
+ * one instance of a single shared quad, so the whole field, every colour, is
+ * one draw call.
  *
  * Getting this from geometry is what makes it read as real: spots near the
  * poles circle slowly while those from the equator sweep fast, spots stretch
  * as they cross a wall at a shallow angle, and they bend in perspective as
- * they slide onto the floor and ceiling.
+ * they slide onto the floor and ceiling. Each pin spot hangs in a slightly
+ * different place, so its coloured spots fall between the others'.
  */
-// Allocated once rather than per frame.
-const SPOT_COLOR_HOT = new Color(KEY_LIGHT_COLOR);
-const SPOT_COLOR_COOL = new Color(KEY_LIGHT_COOL_COLOR);
-const swayEuler = new Euler();
-const swayMatrix = new Matrix4();
-
 export function ReflectedSpots({ motionRef, ballRadius, isOn }: ReflectedSpotsProps) {
   const invalidate = useThree((state) => state.invalidate);
   const tiles = useMemo(createTileData, []);
   const fadeRef = useRef(isOn ? 1 : 0);
+  /** Every tile's posed centre and facing this frame, shared by all the pin spots. */
+  const posed = useMemo(
+    () => ({ positions: new Float32Array(tiles.count * 3), normals: new Float32Array(tiles.count * 3) }),
+    [tiles],
+  );
 
   const { geometry, attributes } = useMemo(() => {
+    const instances = tiles.count * PIN_SPOTS.length;
     const geo = new InstancedBufferGeometry();
     geo.setAttribute("position", new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     geo.setIndex([0, 1, 2, 0, 2, 3]);
-    geo.instanceCount = tiles.count;
+    geo.instanceCount = instances;
 
     const make = (size: number) => {
-      const attr = new InstancedBufferAttribute(new Float32Array(tiles.count * size), size);
+      const attr = new InstancedBufferAttribute(new Float32Array(instances * size), size);
       attr.setUsage(DynamicDrawUsage);
       return attr;
     };
@@ -264,7 +292,16 @@ export function ReflectedSpots({ motionRef, ballRadius, isOn }: ReflectedSpotsPr
     geo.setAttribute("iAxisU", attrs.axisU);
     geo.setAttribute("iAxisV", attrs.axisV);
     geo.setAttribute("iIntensity", attrs.intensity);
-    geo.setAttribute("iFadeOrder", new InstancedBufferAttribute(tiles.fadeOrder, 1));
+
+    // Fixed per instance: instances run pin spot by pin spot, tile by tile.
+    const fadeOrder = new Float32Array(instances);
+    const lamp = new Float32Array(instances);
+    for (let l = 0; l < PIN_SPOTS.length; l++) {
+      fadeOrder.set(tiles.fadeOrder, l * tiles.count);
+      lamp.fill(l, l * tiles.count, (l + 1) * tiles.count);
+    }
+    geo.setAttribute("iFadeOrder", new InstancedBufferAttribute(fadeOrder, 1));
+    geo.setAttribute("iLamp", new InstancedBufferAttribute(lamp, 1));
     return { geometry: geo, attributes: attrs };
   }, [tiles]);
 
@@ -274,7 +311,7 @@ export function ReflectedSpots({ motionRef, ballRadius, isOn }: ReflectedSpotsPr
         vertexShader,
         fragmentShader,
         uniforms: {
-          uColor: { value: new Color().lerpColors(SPOT_COLOR_COOL, SPOT_COLOR_HOT, Math.sqrt(fadeRef.current)) },
+          uLampColors: { value: PIN_SPOT_TINTS.map((tint) => tint.clone()) },
           uFade: { value: fadeRef.current },
         },
         transparent: true,
@@ -295,27 +332,22 @@ export function ReflectedSpots({ motionRef, ballRadius, isOn }: ReflectedSpotsPr
   useEffect(() => invalidate(), [isOn, invalidate]);
 
   useFrame((_, delta) => {
-    // Same steps as the key light itself (see Lights), so spots and glints
-    // dim and warm together.
-    fadeRef.current = stepKeyLightLevel(fadeRef.current, isOn, delta);
+    // Same steps as the pin spots themselves (see Lights), so spots and
+    // glints dim and warm together.
+    fadeRef.current = stepLampLevel(fadeRef.current, isOn, delta);
     if (fadeRef.current !== (isOn ? 1 : 0)) invalidate();
     material.uniforms.uFade.value = fadeRef.current;
-    material.uniforms.uColor.value.lerpColors(SPOT_COLOR_COOL, SPOT_COLOR_HOT, Math.sqrt(fadeRef.current));
+    lampColor.lerpColors(LAMP_COOL, LAMP_HOT, Math.sqrt(fadeRef.current));
+    const lampColors = material.uniforms.uLampColors.value as Color[];
+    lampColors.forEach((color, l) => color.copy(PIN_SPOT_TINTS[l]).multiply(lampColor));
     // Fully faded: skip the draw call and the per-tile work entirely.
     material.visible = fadeRef.current > 0;
     if (!material.visible) return;
 
-    const [lightX, lightY, lightZ] = KEY_LIGHT_POSITION;
-    const motion = motionRef.current;
-    const cosA = Math.cos(motion.spin);
-    const sinA = Math.sin(motion.spin);
-    // The sway swings the whole ball about the pivot above it, the same
-    // rotation DiscoBall gives its sway group. Read as a 3×3 (column-major),
-    // with the ball's centre carried round the pivot by it.
-    const m = swayMatrix.makeRotationFromEuler(swayEuler.set(motion.swayX, 0, motion.swayZ)).elements;
-    const ballX = m[4] * -SWAY_PIVOT_Y;
-    const ballY = SWAY_PIVOT_Y + m[5] * -SWAY_PIVOT_Y;
-    const ballZ = m[6] * -SWAY_PIVOT_Y;
+    // The same spin and sway DiscoBall gives the drawn ball.
+    const { cosSpin: cosA, sinSpin: sinA, sway: m, centerX: ballX, centerY: ballY, centerZ: ballZ } = poseBall(
+      motionRef.current,
+    );
     // Half the edge of one tile's mirror, without its grout.
     const halfTile = ((Math.PI * ballRadius) / EQUATOR_TILE_COUNT) * (1 - 2 * TILE_GAP_RATIO);
 
@@ -325,115 +357,129 @@ export function ReflectedSpots({ motionRef, ballRadius, isOn }: ReflectedSpotsPr
     const outV = attributes.axisV.array as Float32Array;
     const outIntensity = attributes.intensity.array as Float32Array;
 
+    // Pose every tile once: spin into place (the ball's rotation.y), then
+    // swing with the sway.
     for (let i = 0; i < count; i++) {
       const k = i * 3;
-
-      // Spin into place (the ball's rotation.y), then swing with the sway.
       const sx = (centers[k] * cosA + centers[k + 2] * sinA) * ballRadius;
       const sy = centers[k + 1] * ballRadius;
       const sz = (-centers[k] * sinA + centers[k + 2] * cosA) * ballRadius;
       const snx = normals[k] * cosA + normals[k + 2] * sinA;
       const sny = normals[k + 1];
       const snz = -normals[k] * sinA + normals[k + 2] * cosA;
-      const px = ballX + m[0] * sx + m[4] * sy + m[8] * sz;
-      const py = ballY + m[1] * sx + m[5] * sy + m[9] * sz;
-      const pz = ballZ + m[2] * sx + m[6] * sy + m[10] * sz;
-      const nx = m[0] * snx + m[4] * sny + m[8] * snz;
-      const ny = m[1] * snx + m[5] * sny + m[9] * snz;
-      const nz = m[2] * snx + m[6] * sny + m[10] * snz;
+      posed.positions[k] = ballX + m[0] * sx + m[4] * sy + m[8] * sz;
+      posed.positions[k + 1] = ballY + m[1] * sx + m[5] * sy + m[9] * sz;
+      posed.positions[k + 2] = ballZ + m[2] * sx + m[6] * sy + m[10] * sz;
+      posed.normals[k] = m[0] * snx + m[4] * sny + m[8] * snz;
+      posed.normals[k + 1] = m[1] * snx + m[5] * sny + m[9] * snz;
+      posed.normals[k + 2] = m[2] * snx + m[6] * sny + m[10] * snz;
+    }
 
-      // Direction from this tile to the light.
-      let lx = lightX - px;
-      let ly = lightY - py;
-      let lz = lightZ - pz;
-      const lightDistance = Math.hypot(lx, ly, lz);
-      lx /= lightDistance;
-      ly /= lightDistance;
-      lz /= lightDistance;
+    for (let l = 0; l < PIN_SPOTS.length; l++) {
+      const [lightX, lightY, lightZ] = PIN_SPOTS[l].position;
+      const lampStrength = PIN_SPOTS[l].intensity / REFERENCE_INTENSITY;
 
-      const cosIncidence = nx * lx + ny * ly + nz * lz;
-      if (cosIncidence <= 0) {
-        outIntensity[i] = 0;
-        continue;
+      for (let i = 0; i < count; i++) {
+        const k = i * 3;
+        const j = l * count + i;
+        const o = j * 3;
+        const px = posed.positions[k];
+        const py = posed.positions[k + 1];
+        const pz = posed.positions[k + 2];
+        const nx = posed.normals[k];
+        const ny = posed.normals[k + 1];
+        const nz = posed.normals[k + 2];
+
+        // Direction from this tile to the light.
+        let lx = lightX - px;
+        let ly = lightY - py;
+        let lz = lightZ - pz;
+        const lightDistance = Math.hypot(lx, ly, lz);
+        lx /= lightDistance;
+        ly /= lightDistance;
+        lz /= lightDistance;
+
+        const cosIncidence = nx * lx + ny * ly + nz * lz;
+        if (cosIncidence <= 0) {
+          outIntensity[j] = 0;
+          continue;
+        }
+
+        // Mirror reflection of the incoming light about the tile's normal.
+        const rx = 2 * cosIncidence * nx - lx;
+        const ry = 2 * cosIncidence * ny - ly;
+        const rz = 2 * cosIncidence * nz - lz;
+
+        // Nearest wall along the reflected ray. `axis` is the wall's normal axis
+        // (0 = x, 1 = y, 2 = z); the ray's own component on it is how squarely it hits.
+        let t = Infinity;
+        let axis = 2;
+        if (rx !== 0) {
+          const tx = ((rx > 0 ? ROOM.halfWidth : -ROOM.halfWidth) - px) / rx;
+          if (tx < t) { t = tx; axis = 0; }
+        }
+        if (ry !== 0) {
+          const ty = ((ry > 0 ? ROOM.ceiling : ROOM.floor) - py) / ry;
+          if (ty < t) { t = ty; axis = 1; }
+        }
+        if (rz !== 0) {
+          const tz = ((rz > 0 ? ROOM.back : ROOM.front) - pz) / rz;
+          if (tz < t) { t = tz; axis = 2; }
+        }
+        if (!Number.isFinite(t)) {
+          outIntensity[j] = 0;
+          continue;
+        }
+
+        // A bulb of finite size reflected in a small flat mirror: the beam
+        // widens as if it came from the bulb's mirror image, behind the tile,
+        // plus the blur from the bulb's own size.
+        const radius = (halfTile * (lightDistance + t)) / lightDistance + t * SOURCE_HALF_ANGLE;
+
+        const cosHit = Math.abs(axis === 0 ? rx : axis === 1 ? ry : rz);
+        const stretch = Math.min(MAX_STRETCH, 1 / Math.max(cosHit, 1e-3));
+
+        // Spot axes, lying in the wall: U along the ray's direction of travel
+        // across the wall (the way the spot smears), V across it.
+        let ux = axis === 0 ? 0 : rx;
+        let uy = axis === 1 ? 0 : ry;
+        let uz = axis === 2 ? 0 : rz;
+        const uLen = Math.hypot(ux, uy, uz);
+        if (uLen < 1e-5) {
+          // Ray hits the wall dead-on: any in-wall direction works.
+          ux = axis === 0 ? 0 : 1;
+          uy = axis === 0 ? 1 : 0;
+          uz = 0;
+        } else {
+          ux /= uLen;
+          uy /= uLen;
+          uz /= uLen;
+        }
+        // V = wall normal × U. The normal is a unit axis, so the cross product
+        // reduces to a swizzle.
+        let vx: number, vy: number, vz: number;
+        if (axis === 0) { vx = 0; vy = -uz; vz = uy; }
+        else if (axis === 1) { vx = uz; vy = 0; vz = -ux; }
+        else { vx = -uy; vy = ux; vz = 0; }
+
+        const major = radius * stretch;
+        outCenter[o] = px + rx * t;
+        outCenter[o + 1] = py + ry * t;
+        outCenter[o + 2] = pz + rz * t;
+        outU[o] = ux * major;
+        outU[o + 1] = uy * major;
+        outU[o + 2] = uz * major;
+        outV[o] = vx * radius;
+        outV[o + 1] = vy * radius;
+        outV[o + 2] = vz * radius;
+
+        // The tile catches less light as it turns away; that light is then
+        // spread over the spot's area on the wall.
+        const terminator = Math.min(1, cosIncidence / TERMINATOR_SOFTNESS);
+        const spread = (REFERENCE_RADIUS * REFERENCE_RADIUS) / (radius * major);
+        const intensity = terminator * reflectivity[i] * Math.min(1.5, spread);
+        outIntensity[j] = intensity * lampStrength < MIN_SPOT_STRENGTH ? 0 : intensity;
       }
-
-      // Mirror reflection of the incoming light about the tile's normal.
-      const rx = 2 * cosIncidence * nx - lx;
-      const ry = 2 * cosIncidence * ny - ly;
-      const rz = 2 * cosIncidence * nz - lz;
-
-      // Nearest wall along the reflected ray. `axis` is the wall's normal axis
-      // (0 = x, 1 = y, 2 = z); the ray's own component on it is how squarely it hits.
-      let t = Infinity;
-      let axis = 2;
-      if (rx !== 0) {
-        const tx = ((rx > 0 ? ROOM.halfWidth : -ROOM.halfWidth) - px) / rx;
-        if (tx < t) { t = tx; axis = 0; }
-      }
-      if (ry !== 0) {
-        const ty = ((ry > 0 ? ROOM.ceiling : ROOM.floor) - py) / ry;
-        if (ty < t) { t = ty; axis = 1; }
-      }
-      if (rz !== 0) {
-        const tz = ((rz > 0 ? ROOM.back : ROOM.front) - pz) / rz;
-        if (tz < t) { t = tz; axis = 2; }
-      }
-      if (!Number.isFinite(t)) {
-        outIntensity[i] = 0;
-        continue;
-      }
-
-      const hitX = px + rx * t;
-      const hitY = py + ry * t;
-      const hitZ = pz + rz * t;
-
-      // A bulb of finite size reflected in a small flat mirror: the beam
-      // widens as if it came from the bulb's mirror image, behind the tile,
-      // plus the blur from the bulb's own size.
-      const radius = (halfTile * (lightDistance + t)) / lightDistance + t * SOURCE_HALF_ANGLE;
-
-      const cosHit = Math.abs(axis === 0 ? rx : axis === 1 ? ry : rz);
-      const stretch = Math.min(MAX_STRETCH, 1 / Math.max(cosHit, 1e-3));
-
-      // Spot axes, lying in the wall: U along the ray's direction of travel
-      // across the wall (the way the spot smears), V across it.
-      let ux = axis === 0 ? 0 : rx;
-      let uy = axis === 1 ? 0 : ry;
-      let uz = axis === 2 ? 0 : rz;
-      const uLen = Math.hypot(ux, uy, uz);
-      if (uLen < 1e-5) {
-        // Ray hits the wall dead-on: any in-wall direction works.
-        ux = axis === 0 ? 0 : 1;
-        uy = axis === 0 ? 1 : 0;
-        uz = 0;
-      } else {
-        ux /= uLen;
-        uy /= uLen;
-        uz /= uLen;
-      }
-      // V = wall normal × U. The normal is a unit axis, so the cross product
-      // reduces to a swizzle.
-      let vx: number, vy: number, vz: number;
-      if (axis === 0) { vx = 0; vy = -uz; vz = uy; }
-      else if (axis === 1) { vx = uz; vy = 0; vz = -ux; }
-      else { vx = -uy; vy = ux; vz = 0; }
-
-      const major = radius * stretch;
-      outCenter[k] = hitX;
-      outCenter[k + 1] = hitY;
-      outCenter[k + 2] = hitZ;
-      outU[k] = ux * major;
-      outU[k + 1] = uy * major;
-      outU[k + 2] = uz * major;
-      outV[k] = vx * radius;
-      outV[k + 1] = vy * radius;
-      outV[k + 2] = vz * radius;
-
-      // The tile catches less light as it turns away; that light is then
-      // spread over the spot's area on the wall.
-      const terminator = Math.min(1, cosIncidence / TERMINATOR_SOFTNESS);
-      const spread = (REFERENCE_RADIUS * REFERENCE_RADIUS) / (radius * major);
-      outIntensity[i] = terminator * reflectivity[i] * Math.min(1.5, spread);
     }
 
     attributes.center.needsUpdate = true;

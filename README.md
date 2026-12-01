@@ -1,38 +1,49 @@
 # Disco Ball
 
 An interactive 3D mirror ball for the browser, built with React Three Fiber and
-Three.js. It spins under a studio light, throws scattered glints onto the wall
-behind it, and hangs from a thin nylon wire. Drag to swing the camera around it,
-or hit the lightbulb in the corner to kill the lights.
+Three.js. It turns slowly on a chain under a warm pin spot in a low-lit
+lounge, sparkles where its tiles catch the light, and every tile throws its
+own spot of light around the room. Drag to walk the camera round it, or hit the lightbulb in the corner to
+kill the lights.
 
 It started as the hero of my portfolio and now lives here as a standalone
 piece, git history included.
 
 ## What you can do
 
-- **Drag** anywhere to orbit the camera. It is clamped to a small arc and
-  springs back when you let go. (Off on mobile, so the page can still scroll.)
-- **Toggle the lights** with the lightbulb button. The ball stops, the wall
-  glow fades and the scene swaps to a dark HDRI.
-- **Resize the window.** The ball and its glow scale continuously with the
-  viewport.
+- **Drag** anywhere to orbit the camera all the way round the ball and tilt it
+  up or down. A flick keeps it coasting for a moment.
+- **Scroll or pinch** to zoom, from across the room to close enough to see
+  single tiles.
+- **Toggle the lights** with the lightbulb button. The pin spots die away
+  through a warm halogen orange, the spots on the walls fade faintest first,
+  and the motor winds the ball down.
+- **Resize the window.** The ball scales continuously with the viewport.
 
 ## How it's made
 
 - **Mirror tiles without the geometry.** The ball is a single smooth sphere.
-  The tiles are painted onto it as procedural colour, normal and roughness
-  maps using the Canvas API, so every tile catches light differently without
-  thousands of meshes. Rings near the poles hold fewer tiles, so they stay
-  roughly square all the way round.
-- **Real reflections.** The ball is fully metallic, so almost everything you
-  see is reflected light from an HDRI environment and a few point lights
-  placed to show up as glints.
-- **A wall full of light.** The spots on the wall are scattered with
-  Poisson-disk and jittered-grid layouts and twinkle with short, sharp
-  flashes.
-- **Fast.** It runs at a steady 60 fps (7–9 ms frames) with only four draw
-  calls and about 9 MB of GPU memory.
-- **Accessible.** With `prefers-reduced-motion` set, everything holds still and
+  About 2,200 tiles are painted onto it as procedural colour, normal and
+  roughness maps using the Canvas API, so every tile catches light
+  differently without thousands of meshes. Rings near the poles hold fewer
+  tiles, so they stay roughly square all the way round. A few tiles are
+  chipped or tarnished, and the glass has a faint green-blue cast.
+- **Spots cast from the real tiles.** Each frame, every tile is spun and
+  swung to the ball's current pose, each pin spot is reflected off it, and
+  the ray is followed to the wall it hits. Spots stretch as they cross a wall
+  at an angle and curve in perspective onto the floor and ceiling, and a worn
+  tile casts a dimmer spot. All of them, in every colour, are one draw call.
+- **Sparkle where it really happens.** Fine four-point stars sit on the tiles
+  flashing a pin spot straight at the camera, worked out from each tile's
+  tilt exactly as the renderer applies it. They swell and fade as the ball
+  turns, clustered round its highlight, like a real ball seen in person.
+- **A room to reflect.** Instead of an HDRI photo, the ball mirrors a warm
+  lounge built from glowing panels: brass sconces, cove light along the
+  ceiling and a gold glow behind the bar. The same fittings throw soft pools
+  of light on the room's faint walls, so the room matches what the ball shows.
+- **Physical details.** The ball turns at about 1.4 RPM, sways slightly from
+  its ceiling motor, and the spots on the walls wobble with it.
+- **Accessible.** With `prefers-reduced-motion` set, the ball holds still and
   the frame loop stops. The light toggle is a real button with
   `aria-pressed`.
 
@@ -47,7 +58,8 @@ npm install
 npm run dev
 ```
 
-The look is tuned in `src/data/discoBallPresets.json`.
+The ball's look is tuned in `src/data/discoBallPresets.json`, and the pin spots,
+room and tile wear in `src/lib/discoBall.ts`.
 
 ## License
 

@@ -4,14 +4,12 @@
     {
       "id": "option-1",
       "label": "Option 1",
-      "hdriPath": "/hdris/studio2.hdr",
       "roughness": 0.8,
       "maxTilt": 0.7
     },
     {
       "id": "option-2",
       "label": "Option 2",
-      "hdriPath": "/hdris/studio3.hdr",
       "roughness": 0.8,
       "maxTilt": 0.6
     }

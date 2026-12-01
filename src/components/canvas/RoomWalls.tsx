@@ -5,13 +5,14 @@ import { BackSide, BoxGeometry, MeshLambertMaterial } from "three";
 import { ROOM } from "@/lib/discoBall";
 
 /**
- * Matte, dark paint. The walls take only the scene's lights (no HDRI), so the
- * fill light's angle shades each face differently: enough to see corners and
- * edges as the camera turns, while the spots stay by far the brightest thing.
+ * Matte, dark paint. The walls take only the scene's real lights: a faint
+ * ambient fill, plus whatever the pin spots throw past the ball. The colour
+ * on them comes from the reflected spots and the club's wash glows
+ * (ClubEnvironment), which are drawn on top.
  */
-const WALL_COLOR = "#3a3640";
-/** The floor faces the overhead fill light directly, so it's painted darker to match. */
-const FLOOR_COLOR = "#2a2730";
+const WALL_COLOR = "#3b3632";
+/** A shade darker than the walls, like a worn club floor, so the floor/wall edge reads. */
+const FLOOR_COLOR = "#2a2521";
 
 /**
  * Faint, dark walls around the ball, so turning the camera shows where the
@@ -20,7 +21,7 @@ const FLOOR_COLOR = "#2a2730";
  * One box, seen from inside (`BackSide`), sized to `ROOM`, which is the same
  * box the reflected spots are cast onto. Lambert rather than a standard
  * material: even a rough standard surface picks up a bright sheen from the
- * HDRI at grazing angles, which washed the floor and side walls out to grey.
+ * environment at grazing angles, which washed the floor and side walls out to grey.
  *
  * The spots lie exactly on these surfaces, so the walls are pushed back a
  * hair in the depth buffer (`polygonOffset`) to keep the spots from

@@ -1,3 +1,4 @@
+import { Euler, Matrix4 } from "three";
 import discoBallPresetsData from "@/data/discoBallPresets.json";
 
 /** One hand-tuned look for the hero disco ball. */
@@ -5,8 +6,6 @@ export interface DiscoBallPreset {
   id: string;
   /** Shown on the dev-only preset switcher. */
   label: string;
-  /** Path under `public/` to the HDRI that lights and is reflected by the ball. */
-  hdriPath: string;
   /** Base mirror sharpness. Lower is sharper; the roughness map varies it per tile. */
   roughness: number;
   /** Peak per-tile normal jitter, in radians. Higher scatters the glints more. */
@@ -140,27 +139,61 @@ export const ROOM = {
 };
 
 // ---------------------------------------------------------------------------
-// Key light: the one spotlight aimed at the ball. Its reflections off each
-// tile are the spots on the walls, and it also lights the ball's own glints,
-// so both share this position.
+// Pin spots: the spotlights aimed at the ball. Their reflections off each
+// tile are the spots on the walls, and they also light the ball's own glints,
+// so both read this list.
 // ---------------------------------------------------------------------------
 
+export interface PinSpot {
+  /** World position. Every pin spot aims at the ball, at the origin. */
+  position: [number, number, number];
+  /** Colour of the gel in front of the lamp. White for an ungelled lamp. */
+  gel: string;
+  /** Strength in candela (lights are physically scaled, falling off with distance²). */
+  intensity: number;
+}
+
 /**
- * World position of the key light: high above the ball and a little toward the
- * camera, the way a club hangs a pin spot over the ball and aims it down.
+ * The main pin spot, hung high above the ball the way a club rigs one, and
+ * aimed down at it. Warm white.
  *
- * With the light near the ball's vertical spin axis, spinning the ball just
+ * It sits close to the ball's vertical spin axis. Spinning the ball then just
  * carries each reflected ray around that axis, so the spots drift sideways
  * across the walls. A light far off that axis puts the pivot points of the
  * pattern (the reflection of the top pole tile, and the grazing reflections
  * at the ball's terminator) in view, and the spots swirl around them instead.
- * The small offset toward the camera (which sits at z = -6) keeps the ball's
- * glints on the side the camera sees.
+ * It leans toward the camera's resting spot (z = -6) to keep its glints on
+ * the side the camera first sees.
  */
-export const KEY_LIGHT_POSITION: [number, number, number] = [-0.8, 6, -1.2];
+const MAIN_PIN_SPOT: PinSpot = { position: [-0.8, 6, -1.2], gel: "#ffffff", intensity: 40 };
 
-/** Slightly warm white, like a halogen pin spot. */
-export const KEY_LIGHT_COLOR = "#fff1de";
+/**
+ * A faint second pin spot, to fill the dark circle under the ball.
+ *
+ * A ball lit from above can't throw light straight back down: that would take
+ * a tile at its widest point turned edge-on to the lamp, which catches almost
+ * nothing. So each lamp leaves a dark circle on the floor under the ball,
+ * directly opposite itself. This one hangs on the other side, so its spots
+ * fill the main lamp's circle. At a third of the main lamp's strength, its
+ * spots are a dim layer behind the main ones.
+ *
+ * Switched off for now (see `USE_FILL_PIN_SPOT`): the extra layer of spots
+ * made the walls feel busier, and the dark circle is what a real ball under
+ * one pin spot shows.
+ */
+const FILL_PIN_SPOT: PinSpot = { position: [1.6, 5.6, 2.2], gel: "#ffffff", intensity: 13 };
+
+/** Set true to hang the fill pin spot again. */
+const USE_FILL_PIN_SPOT = false;
+
+/**
+ * Every pin spot aimed at the ball. Each casts its own layer of spots and its
+ * own glints, so everything that reads this list handles one or several.
+ */
+export const PIN_SPOTS: PinSpot[] = USE_FILL_PIN_SPOT ? [MAIN_PIN_SPOT, FILL_PIN_SPOT] : [MAIN_PIN_SPOT];
+
+/** The halogen lamp's own colour at full power: slightly warm white. */
+export const LAMP_HOT_COLOR = "#fff1de";
 
 // ---------------------------------------------------------------------------
 // Hanging and sway
@@ -202,25 +235,86 @@ export interface BallMotion {
 // Switching the light
 // ---------------------------------------------------------------------------
 
-/** Seconds (time constant) for the pin spot to come up when switched on. */
-const KEY_LIGHT_RISE_SECONDS = 0.1;
+/** Seconds (time constant) for the pin spots to come up when switched on. */
+const LAMP_RISE_SECONDS = 0.1;
 /**
- * Seconds (time constant) for it to die away when switched off. A halogen
+ * Seconds (time constant) for them to die away when switched off. A halogen
  * filament glows on for a moment as it cools, so off is slower than on.
  */
-const KEY_LIGHT_DECAY_SECONDS = 0.35;
+const LAMP_DECAY_SECONDS = 0.35;
 
 /** The orange a halogen filament cools through as it dims. */
-export const KEY_LIGHT_COOL_COLOR = "#ff8a3d";
+export const LAMP_COOL_COLOR = "#ff8a3d";
 
 /**
- * Moves the pin spot's level (0 off, 1 full) one frame toward on or off.
- * The ball's light, the spots and their colour all step with this, so they
+ * Moves the pin spots' level (0 off, 1 full) one frame toward on or off.
+ * The ball's lights, the spots and their colour all step with this, so they
  * dim and warm together.
  */
-export function stepKeyLightLevel(level: number, isOn: boolean, delta: number): number {
+export function stepLampLevel(level: number, isOn: boolean, delta: number): number {
   const target = isOn ? 1 : 0;
-  const seconds = isOn ? KEY_LIGHT_RISE_SECONDS : KEY_LIGHT_DECAY_SECONDS;
+  const seconds = isOn ? LAMP_RISE_SECONDS : LAMP_DECAY_SECONDS;
   const next = level + (target - level) * (1 - Math.exp(-delta / seconds));
   return Math.abs(target - next) < 0.001 ? target : next;
+}
+
+// ---------------------------------------------------------------------------
+// The ball's pose
+// ---------------------------------------------------------------------------
+
+/** The ball's spin and sway this frame, as plain numbers for per-tile loops. */
+export interface BallPose {
+  /** Spin about the vertical axis. */
+  cosSpin: number;
+  sinSpin: number;
+  /** The sway rotation as a column-major 4×4 (three's `Matrix4.elements`); only its 3×3 part is used. */
+  sway: ArrayLike<number>;
+  /** Where the ball's centre has swung to. */
+  centerX: number;
+  centerY: number;
+  centerZ: number;
+}
+
+const swayEuler = new Euler();
+const swayMatrix = new Matrix4();
+const pose: BallPose = { cosSpin: 1, sinSpin: 0, sway: swayMatrix.elements, centerX: 0, centerY: 0, centerZ: 0 };
+
+/**
+ * The ball's pose for a frame's motion: spin about its own vertical axis,
+ * then the sway about the pivot above it. Matches the groups DiscoBall
+ * nests the ball in, so anything placed with it lands on the drawn ball.
+ * Returns one shared object, overwritten on every call.
+ */
+export function poseBall(motion: BallMotion): BallPose {
+  pose.cosSpin = Math.cos(motion.spin);
+  pose.sinSpin = Math.sin(motion.spin);
+  const m = swayMatrix.makeRotationFromEuler(swayEuler.set(motion.swayX, 0, motion.swayZ)).elements;
+  // The centre hangs SWAY_PIVOT_Y below the pivot, carried round it by the sway.
+  pose.centerX = m[4] * -SWAY_PIVOT_Y;
+  pose.centerY = SWAY_PIVOT_Y + m[5] * -SWAY_PIVOT_Y;
+  pose.centerZ = m[6] * -SWAY_PIVOT_Y;
+  return pose;
+}
+
+// ---------------------------------------------------------------------------
+// Glints: the tilt the facet normal map gives each tile
+// ---------------------------------------------------------------------------
+
+/**
+ * How strongly the material applies the facet normal map (three's
+ * `normalScale`). Shared with the star glints, which recreate each tile's
+ * tilted normal to find the tiles flashing the pin spot at the camera.
+ */
+export const FACET_NORMAL_SCALE = 1.8;
+
+/**
+ * A tile's tilt in the facet normal map, as the unit tangent-space normal
+ * painted into it. Both the normal map and the star glints read this, so a
+ * star always sits on a tile the renderer is really lighting up.
+ */
+export function tileGlintTilt(ring: number, col: number, maxTilt: number): [number, number, number] {
+  const tiltX = (pseudoRandom(ring, col) - 0.5) * 2 * maxTilt;
+  const tiltY = (pseudoRandom(ring + 41, col + 17) - 0.5) * 2 * maxTilt;
+  const len = Math.sqrt(tiltX * tiltX + tiltY * tiltY + 1);
+  return [tiltX / len, tiltY / len, 1 / len];
 }

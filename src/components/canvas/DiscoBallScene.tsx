@@ -1,6 +1,5 @@
 "use client";
 
-import { Environment, useEnvironment } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import {
@@ -8,11 +7,14 @@ import {
   Color,
   Object3D,
   Vector2,
+  type AmbientLight,
   type Group,
   type InstancedMesh,
-  type MeshStandardMaterial,
+  type SpotLight,
 } from "three";
 import { OrbitHint } from "@/components/OrbitHint";
+import { ClubEnvironment } from "@/components/canvas/ClubEnvironment";
+import { GlintStars } from "@/components/canvas/GlintStars";
 import { ReflectedSpots } from "@/components/canvas/ReflectedSpots";
 import { RoomWalls } from "@/components/canvas/RoomWalls";
 import { SceneCanvas } from "@/components/canvas/SceneCanvas";
@@ -26,11 +28,12 @@ import {
   BALL_RADIUS_MIN,
   DISCO_BALL_PRESETS,
   DISCO_BALL_ROTATION_SPEED,
-  KEY_LIGHT_COLOR,
-  KEY_LIGHT_COOL_COLOR,
-  KEY_LIGHT_POSITION,
+  FACET_NORMAL_SCALE,
+  LAMP_COOL_COLOR,
+  LAMP_HOT_COLOR,
   MOTOR_HEIGHT,
   RING_COUNT,
+  PIN_SPOTS,
   ROOM,
   SWAY_AMPLITUDE,
   SWAY_PERIOD,
@@ -38,7 +41,8 @@ import {
   TILE_GAP_RATIO,
   pseudoRandom,
   ringTileCount,
-  stepKeyLightLevel,
+  stepLampLevel,
+  tileGlintTilt,
   tileCondition,
   type BallMotion,
 } from "@/lib/discoBall";
@@ -46,11 +50,10 @@ import { lerp, sceneScaleFactor } from "@/lib/responsiveScale";
 import { PALETTE } from "@/lib/theme";
 /** Matches `body` in index.css, so the canvas edge never shows against the page. */
 const PAGE_BACKGROUND = "#111015";
-/** Key spotlight strength, in candela (lights are physically scaled, falling off with distance²). */
-const KEY_LIGHT_INTENSITY = 40;
 /**
- * How strongly the tiles mirror the HDRI with the lights on. This sets how
- * much the ball sparkles: higher gives more tiles hot enough to bloom.
+ * How strongly the tiles mirror the club around them. This sets how much the
+ * ball sparkles: higher gives more tiles hot enough to bloom. It stays the
+ * same with the lights off, when the room itself (ClubEnvironment) goes dark.
  */
 const BALL_ENV_INTENSITY = 2.3;
 
@@ -175,12 +178,7 @@ function createFacetMaps(maxTilt: number) {
       // Jitter this tile's surface normal, then normalise to a unit vector so
       // the lighting maths stays correct. Encoding maps the -1..1 range onto
       // 0..255, which is the convention shaders expect from a normal map.
-      const tiltX = (pseudoRandom(ring, col) - 0.5) * 2 * maxTilt;
-      const tiltY = (pseudoRandom(ring + 41, col + 17) - 0.5) * 2 * maxTilt;
-      const len = Math.sqrt(tiltX * tiltX + tiltY * tiltY + 1);
-      const nx = tiltX / len;
-      const ny = tiltY / len;
-      const nz = 1 / len;
+      const [nx, ny, nz] = tileGlintTilt(ring, col, maxTilt);
       ctxNormal.fillStyle = `rgb(${Math.round((nx * 0.5 + 0.5) * 255)}, ${Math.round((ny * 0.5 + 0.5) * 255)}, ${Math.round((nz * 0.5 + 0.5) * 255)})`;
       ctxNormal.fillRect(px, py, w, h);
 
@@ -238,7 +236,6 @@ const CROWN_CAP_HEIGHT = 0.03;
 function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, radius, motionRef }: DiscoBallProps) {
   const swayRef = useRef<Group>(null);
   const spinRef = useRef<Group>(null);
-  const materialRef = useRef<MeshStandardMaterial>(null);
   const speedRef = useRef(0);
   const swayTimeRef = useRef(0);
   const facetMaps = useMemo(() => createFacetMaps(maxTilt), [maxTilt]);
@@ -254,7 +251,7 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, radius, m
   }, [facetMaps]);
 
   useFrame((_, delta) => {
-    if (!swayRef.current || !spinRef.current || !materialRef.current) return;
+    if (!swayRef.current || !spinRef.current) return;
     const motion = motionRef.current;
 
     // The motor eases the spin up and down rather than snapping it.
@@ -274,10 +271,6 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, radius, m
     swayRef.current.rotation.set(motion.swayX, 0, motion.swayZ);
     spinRef.current.rotation.y = motion.spin;
 
-    // Reduce shine when OFF by lowering envMapIntensity
-    const targetIntensity = isOn ? BALL_ENV_INTENSITY : 0.3;
-    const material = materialRef.current;
-    material.envMapIntensity += (targetIntensity - material.envMapIntensity) * 0.1;
   });
 
   return (
@@ -290,14 +283,13 @@ function DiscoBall({ animate, roughness, maxTilt, rotationSpeed, isOn, radius, m
           <mesh>
             <sphereGeometry args={[radius, 96, 96]} />
             <meshStandardMaterial
-              ref={materialRef}
               color={0xffffff}
               map={facetMaps.map}
               metalness={1}
               roughness={roughness}
               roughnessMap={facetMaps.roughnessMap}
               normalMap={facetMaps.normalMap}
-              normalScale={new Vector2(1.8, 1.8)}
+              normalScale={new Vector2(FACET_NORMAL_SCALE, FACET_NORMAL_SCALE)}
               envMapIntensity={BALL_ENV_INTENSITY}
             />
           </mesh>
@@ -404,7 +396,6 @@ interface DiscoBallSceneProps {
   roughness?: number;
   maxTilt?: number;
   rotationSpeed?: number;
-  hdriPath?: string;
   hasScrolled?: boolean;
   isLightOn?: boolean;
   onLightChange?: (isOn: boolean) => void;
@@ -416,56 +407,58 @@ interface LightsProps {
   isOn: boolean;
 }
 
-// Allocated once rather than per frame: the key light's colour is mixed between them.
-const KEY_COLOR_HOT = new Color(KEY_LIGHT_COLOR);
-const KEY_COLOR_COOL = new Color(KEY_LIGHT_COOL_COLOR);
+// Allocated once rather than per frame: each lamp's colour is mixed from these.
+const LAMP_HOT = new Color(LAMP_HOT_COLOR);
+const LAMP_COOL = new Color(LAMP_COOL_COLOR);
+const PIN_SPOT_GELS = PIN_SPOTS.map((spot) => new Color(spot.gel));
+
+/** Faint fill so the room's walls never fall fully black with the lights on. */
+const AMBIENT_ON = 0.6;
 
 function Lights({ isOn }: LightsProps) {
-  const ambientRef = useRef<any>(null);
-  const directionalRef = useRef<any>(null);
-  const pointRef = useRef<any>(null);
-  const keyRef = useRef<any>(null);
-  const keyLevelRef = useRef(isOn ? 1 : 0);
+  const ambientRef = useRef<AmbientLight>(null);
+  const spotRefs = useRef<(SpotLight | null)[]>([]);
+  const lampLevelRef = useRef(isOn ? 1 : 0);
 
   useFrame((_, delta) => {
-    if (!ambientRef.current || !directionalRef.current || !pointRef.current || !keyRef.current) return;
+    if (ambientRef.current) {
+      ambientRef.current.intensity += ((isOn ? AMBIENT_ON : 0.01) - ambientRef.current.intensity) * 0.1;
+    }
 
-    // Smoothly tween intensity based on switch state
-    const targetIntensity = isOn ? 1.0 : 0.01;
-    const targetAmbient = isOn ? 0.3 : 0.01;
-    const currentAmbient = ambientRef.current.intensity;
-    const currentDirectional = directionalRef.current.intensity;
-    const currentPoint = pointRef.current.intensity;
-
-    // Tween over ~300ms for smooth fade
-    ambientRef.current.intensity += (targetAmbient - currentAmbient) * 0.1;
-    directionalRef.current.intensity += (targetIntensity - currentDirectional) * 0.1;
-    pointRef.current.intensity += ((isOn ? 1.2 : 0.01) - currentPoint) * 0.1;
-    // The pin spot dims like a halogen bulb: it glows orange for a moment as
-    // the filament cools. ReflectedSpots steps the same level, so the spots
-    // on the walls dim and warm in step with the glints on the ball.
-    keyLevelRef.current = stepKeyLightLevel(keyLevelRef.current, isOn, delta);
-    keyRef.current.intensity = KEY_LIGHT_INTENSITY * keyLevelRef.current;
-    keyRef.current.color.lerpColors(KEY_COLOR_COOL, KEY_COLOR_HOT, Math.sqrt(keyLevelRef.current));
+    // The pin spots dim like halogen bulbs: they glow orange for a moment as
+    // the filaments cool, seen through each lamp's gel. ReflectedSpots steps
+    // the same level, so the spots on the walls dim and warm in step with
+    // the glints on the ball.
+    lampLevelRef.current = stepLampLevel(lampLevelRef.current, isOn, delta);
+    const level = lampLevelRef.current;
+    PIN_SPOTS.forEach((spot, i) => {
+      const light = spotRefs.current[i];
+      if (!light) return;
+      light.intensity = spot.intensity * level;
+      light.color.lerpColors(LAMP_COOL, LAMP_HOT, Math.sqrt(level)).multiply(PIN_SPOT_GELS[i]);
+    });
   });
 
   return (
     <>
-      <ambientLight ref={ambientRef} intensity={0.3} />
-      <directionalLight ref={directionalRef} position={[3, 4, 4]} intensity={1.0} />
-      <pointLight ref={pointRef} position={[-3.5, 1.5, 2.5]} intensity={1.2} color="#bcd4ff" />
-      {/* The pin spot aimed at the ball. Its reflections are the spots on
-          the walls (ReflectedSpots); here it lights the matching glints on
-          the ball itself. Its target defaults to the origin, where the ball hangs. */}
-      <spotLight
-        ref={keyRef}
-        position={KEY_LIGHT_POSITION}
-        color={KEY_LIGHT_COLOR}
-        intensity={KEY_LIGHT_INTENSITY}
-        angle={0.22}
-        penumbra={0.5}
-        decay={2}
-      />
+      <ambientLight ref={ambientRef} intensity={AMBIENT_ON} />
+      {/* The pin spots aimed at the ball. Their reflections are the spots on
+          the walls (ReflectedSpots); here they light the matching glints on
+          the ball itself. Their targets default to the origin, where the ball hangs. */}
+      {PIN_SPOTS.map((spot, i) => (
+        <spotLight
+          key={i}
+          ref={(light) => {
+            spotRefs.current[i] = light;
+          }}
+          position={spot.position}
+          color={spot.gel}
+          intensity={spot.intensity}
+          angle={0.22}
+          penumbra={0.5}
+          decay={2}
+        />
+      ))}
     </>
   );
 }
@@ -474,7 +467,6 @@ export function DiscoBallScene({
   roughness = DEFAULT_PRESET.roughness,
   maxTilt = DEFAULT_PRESET.maxTilt,
   rotationSpeed = DISCO_BALL_ROTATION_SPEED,
-  hdriPath = DEFAULT_PRESET.hdriPath,
   hasScrolled = false,
   isLightOn: externalIsLightOn,
   onLightChange,
@@ -484,25 +476,10 @@ export function DiscoBallScene({
   const aspect = useViewportAspect();
   const ballRadius = lerp(BALL_RADIUS_MIN, BALL_RADIUS_MAX, sceneScaleFactor(aspect));
   const motionRef = useRef<BallMotion>({ spin: 0, swayX: 0, swayZ: 0 });
-  const [loadHdri, setLoadHdri] = useState(false);
   const [internalIsOn, setInternalIsOn] = useState(true);
 
   const isOn = externalIsLightOn !== undefined ? externalIsLightOn : internalIsOn;
   const setIsOn = externalIsLightOn !== undefined ? (onLightChange || (() => {})) : setInternalIsOn;
-
-  // Prime drei's loader cache for both HDRIs up front — Environment only
-  // parses + PMREM-generates a file the first time it's requested, so without
-  // this the first switch to the dark HDRI stalls while that happens live.
-  useEffect(() => {
-    useEnvironment.preload({ files: hdriPath });
-    useEnvironment.preload({ files: "/hdris/dark2.hdr" });
-  }, [hdriPath]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setLoadHdri(true), 100);
-    return () => clearTimeout(timer);
-  }, []);
-
 
   return (
     <div className="h-full w-full" style={{ display: 'contents' }}>
@@ -516,7 +493,7 @@ export function DiscoBallScene({
       >
         {/* The ball is fully metallic, so it shows almost no diffuse shading —
             nearly everything visible is a reflection. These lights exist to be
-            reflected as glints; the HDRI supplies the broader colour wash. */}
+            reflected as glints; the club environment supplies the broader colour wash. */}
         <PerformanceMonitor />
         <CameraPositioner />
         <Lights isOn={isOn} />
@@ -531,10 +508,11 @@ export function DiscoBallScene({
           radius={ballRadius}
           motionRef={motionRef}
         />
-        {/* After the ball, so it reads this frame's motion rather than the last one's. */}
+        {/* After the ball, so they read this frame's motion rather than the last one's. */}
         <ReflectedSpots motionRef={motionRef} ballRadius={ballRadius} isOn={isOn} />
-        {/* HDRI swapping with pre-loaded files for instant transitions */}
-        {loadHdri && <Environment files={isOn ? hdriPath : '/hdris/dark2.hdr'} />}
+        <GlintStars motionRef={motionRef} ballRadius={ballRadius} maxTilt={maxTilt} isOn={isOn} />
+        {/* What the ball mirrors: a club's coloured washes, or a dim work light when off. */}
+        <ClubEnvironment isOn={isOn} />
         {/* Bloom can't glow over a transparent canvas — its halo has no alpha
             to land on — so the scene paints the page's backdrop colour itself. */}
         <color attach="background" args={[PAGE_BACKGROUND]} />

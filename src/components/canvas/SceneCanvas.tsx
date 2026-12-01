@@ -6,7 +6,7 @@ import { getDprRange, isLowPowerDevice } from "@/lib/r3f-utils";
 
 interface SceneCanvasProps extends Omit<CanvasProps, "dpr"> {
   children: ReactNode;
-  /** Shown while assets (HDRIs, textures) stream in. */
+  /** Shown while assets (textures) stream in. */
   fallback?: ReactNode;
 }
 
