@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+body {
+  margin: 0;
+  background: #111015;
+  color: #e8dfce;
+}
+
+/* Orbit cursors set by useSceneOrbitDrag on the canvas. */
+.scene-orbit-draggable {
+  cursor: url("/cursors/open-palm.png") 14 14, grab;
+}
+
+.scene-orbit-draggable.scene-orbit-dragging {
+  cursor: url("/cursors/closed-palm.png") 14 14, grabbing;
+}

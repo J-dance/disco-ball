@@ -20,7 +20,7 @@ export function usePerformanceMonitor() {
   const lastUpdateRef = useRef(performance.now());
 
   useEffect(() => {
-    if (process.env.NODE_ENV !== 'development') return;
+    if (!import.meta.env.DEV) return;
 
     // Initialize metrics object
     (window as any).performanceMetrics = {
